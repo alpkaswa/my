@@ -1,0 +1,197 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-canvas: #F6F8F7;
+    --bg-surface: #FFFFFF;
+    --bg-muted: #EBF0ED;
+    --text-primary: #18221E;
+    --text-secondary: #52605A;
+    --accent-sage: #2DA37E;
+    --accent-sage-deep: #1B7A5E;
+    --btn-bg: #1B7A5E;
+    --accent-taupe: #6E7D76;
+    --border-hairline: #DCE4DF;
+    --site-font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    --reading-font: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    --reading-size: 16px;
+    --reading-line-height: 1.75;
+    --reading-letter-spacing: 0em;
+  }
+
+  .dark {
+    --bg-canvas: #111615;
+    --bg-surface: #19201E;
+    --bg-muted: #222B28;
+    --text-primary: #EEF3F0;
+    --text-secondary: #9EB0A8;
+    --accent-sage: #34B88E;
+    --accent-sage-deep: #34B88E;
+    --btn-bg: #1E8768;
+    --accent-taupe: #7F9189;
+    --border-hairline: #2B3632;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: var(--site-font-body);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: clip;
+    transition: background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), color 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  label,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-sage-deep) 65%, transparent);
+    outline-offset: 2px;
+  }
+
+  h1, h2, h3, .font-serif-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+
+  h1, h2 {
+    text-wrap: balance;
+  }
+
+  .font-mono-nums {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .reading-prose {
+    font-family: var(--reading-font);
+    font-size: var(--reading-size);
+    line-height: var(--reading-line-height);
+    letter-spacing: var(--reading-letter-spacing);
+  }
+}
+
+.site-card {
+  background-color: var(--bg-surface);
+  border-color: var(--border-hairline);
+  transition: border-color 0.16s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-paper-sheet {
+  background-color: color-mix(in srgb, var(--bg-surface) 97%, transparent);
+  border-color: var(--border-hairline);
+  box-shadow: 0 1px 2px rgba(18, 34, 28, 0.03), 0 8px 24px rgba(18, 34, 28, 0.025);
+}
+
+.dark .site-paper-sheet {
+  background-color: rgba(25, 32, 30, 0.96);
+  border-color: #2B3632;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+.site-muted {
+  background-color: var(--bg-muted);
+}
+
+.site-card-hover {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.16s ease;
+}
+
+.site-card-hover:active {
+  transform: scale(0.994);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .site-card-hover:hover {
+    transform: translateY(-1.5px);
+    box-shadow: 0 8px 24px rgba(18, 34, 28, 0.06);
+  }
+
+  .dark .site-card-hover:hover {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  }
+}
+
+.site-hairline {
+  border-color: var(--border-hairline);
+}
+
+.site-btn-primary {
+  background-color: var(--btn-bg);
+  color: #FFFFFF;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), filter 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .site-btn-primary:hover:not(:disabled) {
+    filter: brightness(0.92);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--btn-bg) 28%, transparent);
+  }
+}
+
+.site-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom calm scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(110, 125, 118, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(27, 122, 94, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .site-card-hover:hover,
+  .site-card-hover:active,
+  .site-btn-primary:active:not(:disabled) {
+    transform: none !important;
+  }
+}

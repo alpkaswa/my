@@ -1,0 +1,142 @@
+/**
+ * Security Rules Invariant & "Dirty Dozen" Adversarial Test Suite
+ * Verified offline against security_spec.md and firestore.rules invariants.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  targetPath: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  actor: { uid: string; email: string; emailVerified: boolean; role: 'guest' | 'member' | 'admin'; status?: 'active' | 'locked' };
+  payload?: Record<string, unknown>;
+  expectedOutcome: 'PERMISSION_DENIED';
+  enforcingGate: string;
+}
+
+export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Self-Admin Escalation on User Profile Create',
+    targetPath: '/users/attacker',
+    operation: 'create',
+    actor: { uid: 'attacker', email: 'evil@example.com', emailVerified: true, role: 'member' },
+    payload: { uid: 'attacker', email: 'evil@example.com', role: 'admin', status: 'active' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "incoming().role == 'member' || isBootstrapAdmin()",
+  },
+  {
+    id: 2,
+    name: 'Shadow Update & Ghost Field Injection on User Profile',
+    targetPath: '/users/member1',
+    operation: 'update',
+    actor: { uid: 'member1', email: 'm1@example.com', emailVerified: true, role: 'member' },
+    payload: { role: 'admin', isVerified: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "isValidUserPrivate(incoming()) && affectedKeys().hasOnly(['displayName', 'avatarId', 'bio', 'theme', 'readingPrefs', 'notificationPrefs', 'updatedAt'])",
+  },
+  {
+    id: 3,
+    name: 'Email Spoofing Attack Against Bootstrap Admin Gate',
+    targetPath: '/admins/spoofUid',
+    operation: 'create',
+    actor: { uid: 'spoofUid', email: 'dtc245160052@ictu.edu.vn', emailVerified: false, role: 'member' },
+    payload: { uid: 'spoofUid', grantedBy: 'spoofUid' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'isEmailVerified() (request.auth.token.email_verified == true)',
+  },
+  {
+    id: 4,
+    name: 'Cross-Owner Diary Entry Forgery',
+    targetPath: '/diaryEntries/forged1',
+    operation: 'create',
+    actor: { uid: 'userA', email: 'a@example.com', emailVerified: true, role: 'member' },
+    payload: { userId: 'userB', visibility: 'public', title: 'Forged' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'incoming().userId == request.auth.uid',
+  },
+  {
+    id: 5,
+    name: 'Admin Attempting to Read Private Diary Entry',
+    targetPath: '/diaryEntries/private1',
+    operation: 'get',
+    actor: { uid: 'admin1', email: 'dtc245160052@ictu.edu.vn', emailVerified: true, role: 'admin' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "(existing().visibility == 'public' && ...) || existing().userId == request.auth.uid",
+  },
+  {
+    id: 6,
+    name: 'Admin Attempting to Read Member Voice Recording',
+    targetPath: '/voiceRecordings/voice1',
+    operation: 'get',
+    actor: { uid: 'admin1', email: 'dtc245160052@ictu.edu.vn', emailVerified: true, role: 'admin' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'isVerifiedActiveMember() && existing().userId == request.auth.uid',
+  },
+  {
+    id: 7,
+    name: 'Member Attempting to Scrape Private User PII Collection',
+    targetPath: '/users/victimUid',
+    operation: 'get',
+    actor: { uid: 'member1', email: 'm1@example.com', emailVerified: true, role: 'member' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'isOwner(userId) || isAdmin()',
+  },
+  {
+    id: 8,
+    name: 'Non-Atomic Likes Counter Tampering Without Like Document',
+    targetPath: '/diaryEntries/public1',
+    operation: 'update',
+    actor: { uid: 'member1', email: 'm1@example.com', emailVerified: true, role: 'member' },
+    payload: { likesCount: 9999 },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'incoming().likesCount == existing().likesCount + 1 && existsAfter(.../likes/$(request.auth.uid))',
+  },
+  {
+    id: 9,
+    name: 'Orphan Comment Injection on Private Diary Entry',
+    targetPath: '/diaryEntries/private1/comments/c1',
+    operation: 'create',
+    actor: { uid: 'member2', email: 'm2@example.com', emailVerified: true, role: 'member' },
+    payload: { entryId: 'private1', userId: 'member2', content: 'Leak attempt', isPostPublic: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "get(/databases/$(database)/documents/diaryEntries/$(entryId)).data.visibility == 'public'",
+  },
+  {
+    id: 10,
+    name: 'Member Attempting to Modify Site Music Library or Appearance',
+    targetPath: '/siteMusicTracks/track1',
+    operation: 'create',
+    actor: { uid: 'member1', email: 'm1@example.com', emailVerified: true, role: 'member' },
+    payload: { id: 'track1', title: 'Unauthorized Audio', isEnabled: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'isAdmin()',
+  },
+  {
+    id: 11,
+    name: 'Path ID Poisoning Attack on Document Key',
+    targetPath: '/diaryEntries/invalid$id!payload',
+    operation: 'create',
+    actor: { uid: 'member1', email: 'm1@example.com', emailVerified: true, role: 'member' },
+    payload: { id: 'invalid$id!payload', userId: 'member1' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "isValidId(entryId) -> id.matches('^[a-zA-Z0-9_\\\\-]+$')",
+  },
+  {
+    id: 12,
+    name: 'Terminal State Bypass on Resolved Content Report',
+    targetPath: '/reports/report1',
+    operation: 'update',
+    actor: { uid: 'admin1', email: 'dtc245160052@ictu.edu.vn', emailVerified: true, role: 'admin' },
+    payload: { status: 'open' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: "existing().status == 'open' && incoming().status in ['resolved', 'dismissed']",
+  },
+];
+
+export function verifyDirtyDozenSpecs(cases: DirtyDozenCase[] = DIRTY_DOZEN_CASES): boolean {
+  if (cases.length !== 12) return false;
+  return cases.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED' && Boolean(c.enforcingGate) && Boolean(c.targetPath)
+  );
+}

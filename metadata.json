@@ -1,0 +1,6 @@
+{
+  "name": "Góc Riêng – My Private Space",
+  "description": "Không gian nhật ký cảm xúc cá nhân riêng tư, nơi bạn viết, tâm sự bằng giọng nói, theo dõi tâm trạng và lắng nghe chính mình.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

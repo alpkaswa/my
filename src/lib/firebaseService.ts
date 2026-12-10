@@ -1,0 +1,3140 @@
+import {
+  collection,
+  collectionGroup,
+  deleteDoc,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { signOut, type User as FirebaseUser } from 'firebase/auth';
+import {
+  auth,
+  BOOTSTRAP_ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
+import {
+  deleteChunkedAudioDocument,
+  generateFirestoreId,
+  syncDiaryImagesVisibility,
+  uploadImageAssetToFirestore,
+  writeChunkedAudioDocument,
+} from './firebaseMedia';
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_BRANDING,
+  DEFAULT_NOTIFICATION_PREFS,
+  DEFAULT_READING_PREFS,
+  MOOD_LIST,
+  MOOD_MAP,
+  type AppNotification,
+  type CommunityPost,
+  type DiaryDraft,
+  type DiaryEntry,
+  type MediaAttachment,
+  type MoodId,
+  type NotificationPreferences,
+  type NotificationType,
+  type PostComment,
+  type PostVisibility,
+  type PublicAuthorSummary,
+  type PublicProfileData,
+  type ReadingPreferences,
+  type SiteAmbientTrack,
+  type SiteAppearanceConfig,
+  type SiteBrandingConfig,
+  type SiteMusicTrack,
+  type SitePlaylist,
+  type UserProfile,
+  type UserRole,
+  type UserStatus,
+  type VoiceRecording,
+} from '../shared/moods';
+import {
+  isLikelyTestNoiseComment,
+  isLikelyTestNoiseEntry,
+  sanitizeSiteBranding,
+} from '../shared/contentFilter';
+
+// ==================== SHARED SERIALIZATION & VALIDATION HELPERS ====================
+
+function toIsoString(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate: unknown }).toDate === 'function') {
+    try {
+      return (val as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  if (typeof val === 'string') return val;
+  if (val instanceof Date) return val.toISOString();
+  return new Date().toISOString();
+}
+
+export function countWords(text: string): number {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
+
+export function getLocalTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function sanitizeDisplayName(raw: string | null | undefined, email?: string | null): string {
+  const trimmed = (raw || '').trim().slice(0, 60);
+  if (trimmed.length >= 1) return trimmed;
+  const prefix = (email || '').split('@')[0]?.trim().slice(0, 60);
+  return prefix && prefix.length >= 1 ? prefix : 'Thành viên';
+}
+
+function sanitizeMoods(moods: MoodId[] | string[] | undefined): MoodId[] {
+  if (!Array.isArray(moods)) return [];
+  const out: MoodId[] = [];
+  for (const m of moods) {
+    if (typeof m === 'string' && m in MOOD_MAP && !out.includes(m as MoodId)) {
+      out.push(m as MoodId);
+      if (out.length >= 4) break;
+    }
+  }
+  return out;
+}
+
+function sanitizeTags(tags: string[] | undefined): string[] {
+  if (!Array.isArray(tags)) return [];
+  const out: string[] = [];
+  for (const t of tags) {
+    if (typeof t !== 'string') continue;
+    const clean = t.trim().slice(0, 40);
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+      if (out.length >= 8) break;
+    }
+  }
+  return out;
+}
+
+function sanitizeImages(images: MediaAttachment[] | undefined): MediaAttachment[] {
+  if (!Array.isArray(images)) return [];
+  return images
+    .filter((img) => img && typeof img.id === 'string' && img.id.trim().length > 0)
+    .slice(0, 6)
+    .map((img) => ({
+      id: img.id.trim(),
+      originalName: (img.originalName || 'image').trim().slice(0, 180) || 'image',
+      mimeType: (img.mimeType || 'image/webp').trim().slice(0, 64) || 'image/webp',
+    }));
+}
+
+function sanitizeReadingPrefs(raw: unknown): ReadingPreferences {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<ReadingPreferences>;
+  return {
+    fontFamily: obj.fontFamily || DEFAULT_READING_PREFS.fontFamily,
+    fontSize:
+      typeof obj.fontSize === 'number' && obj.fontSize >= 14 && obj.fontSize <= 22
+        ? obj.fontSize
+        : DEFAULT_READING_PREFS.fontSize,
+    lineHeight:
+      typeof obj.lineHeight === 'number' && obj.lineHeight >= 1.4 && obj.lineHeight <= 2.2
+        ? obj.lineHeight
+        : DEFAULT_READING_PREFS.lineHeight,
+    maxWidth: obj.maxWidth || DEFAULT_READING_PREFS.maxWidth,
+    readableMode: Boolean(obj.readableMode),
+  };
+}
+
+function sanitizeNotificationPrefs(raw: unknown): NotificationPreferences {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<NotificationPreferences>;
+  return {
+    inAppEnabled: obj.inAppEnabled ?? DEFAULT_NOTIFICATION_PREFS.inAppEnabled,
+    postLikes: obj.postLikes ?? DEFAULT_NOTIFICATION_PREFS.postLikes,
+    commentLikes: obj.commentLikes ?? DEFAULT_NOTIFICATION_PREFS.commentLikes,
+    postBookmarks: obj.postBookmarks ?? DEFAULT_NOTIFICATION_PREFS.postBookmarks,
+    comments: obj.comments ?? DEFAULT_NOTIFICATION_PREFS.comments,
+    soundEnabled: obj.soundEnabled ?? DEFAULT_NOTIFICATION_PREFS.soundEnabled,
+  };
+}
+
+function mapUserDocToProfile(data: Record<string, unknown>): UserProfile {
+  return {
+    id: String(data.uid || ''),
+    email: String(data.email || ''),
+    displayName: String(data.displayName || 'Thành viên'),
+    avatarId: typeof data.avatarId === 'string' ? data.avatarId : null,
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    role: data.role === 'admin' ? 'admin' : 'member',
+    status: data.status === 'locked' ? 'locked' : 'active',
+    theme: data.theme === 'dark' ? 'dark' : 'light',
+    readingPrefs: sanitizeReadingPrefs(data.readingPrefs),
+    notificationPrefs: sanitizeNotificationPrefs(data.notificationPrefs),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapDiaryDoc(id: string, data: Record<string, unknown>): DiaryEntry {
+  const visibility: PostVisibility =
+    data.visibility === 'public' || data.visibility === 'draft' ? data.visibility : 'private';
+  return {
+    id,
+    userId: String(data.userId || ''),
+    title: typeof data.title === 'string' ? data.title : '',
+    content: typeof data.content === 'string' ? data.content : '',
+    entryDate: typeof data.entryDate === 'string' ? data.entryDate : getLocalTodayIso(),
+    moods: sanitizeMoods(data.moods as MoodId[]),
+    tags: sanitizeTags(data.tags as string[]),
+    images: sanitizeImages(data.images as MediaAttachment[]),
+    voiceRecordingId: typeof data.voiceRecordingId === 'string' ? data.voiceRecordingId : null,
+    visibility,
+    isPrivate: visibility !== 'public',
+    isFavorite: Boolean(data.isFavorite),
+    isFeatured: Boolean(data.isFeatured),
+    hiddenByAdmin: Boolean(data.hiddenByAdmin),
+    likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
+    commentsCount: typeof data.commentsCount === 'number' ? data.commentsCount : 0,
+    wordCount: typeof data.wordCount === 'number' ? data.wordCount : countWords(String(data.content || '')),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapVoiceDoc(id: string, data: Record<string, unknown>): VoiceRecording {
+  return {
+    id,
+    userId: String(data.userId || ''),
+    title: typeof data.title === 'string' ? data.title : 'Ghi âm giọng nói',
+    transcript: typeof data.transcript === 'string' ? data.transcript : '',
+    mimeType: typeof data.mimeType === 'string' ? data.mimeType : 'audio/webm',
+    chunkCount: typeof data.chunkCount === 'number' ? data.chunkCount : undefined,
+    durationSeconds: typeof data.durationSeconds === 'number' ? data.durationSeconds : 0,
+    moods: sanitizeMoods(data.moods as MoodId[]),
+    recordedDate: typeof data.recordedDate === 'string' ? data.recordedDate : getLocalTodayIso(),
+    diaryEntryId: typeof data.diaryEntryId === 'string' ? data.diaryEntryId : null,
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapPlaylistDoc(id: string, data: Record<string, unknown>): SitePlaylist {
+  return {
+    id,
+    name: typeof data.title === 'string' ? data.title : 'Danh sách phát',
+    description: typeof data.description === 'string' ? data.description : '',
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapTrackDoc(id: string, data: Record<string, unknown>): SiteMusicTrack {
+  return {
+    id,
+    title: typeof data.title === 'string' ? data.title : 'Bản nhạc',
+    artist: typeof data.artist === 'string' ? data.artist : '',
+    playlistId: typeof data.playlistId === 'string' ? data.playlistId : null,
+    coverMediaId: typeof data.coverMediaId === 'string' ? data.coverMediaId : null,
+    mimeType: typeof data.mimeType === 'string' ? data.mimeType : 'audio/mpeg',
+    sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+    chunkCount: typeof data.chunkCount === 'number' ? data.chunkCount : undefined,
+    durationSeconds: typeof data.durationSeconds === 'number' ? data.durationSeconds : 0,
+    audioUrl: typeof data.audioUrl === 'string' ? data.audioUrl : null,
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+    isEnabled: Boolean(data.isEnabled ?? true),
+    isDefault: Boolean(data.isDefault ?? false),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapAmbientTrackDoc(id: string, data: Record<string, unknown>): SiteAmbientTrack {
+  return {
+    id,
+    title: typeof data.title === 'string' ? data.title : 'Nhạc nền',
+    mimeType: typeof data.mimeType === 'string' ? data.mimeType : 'audio/mpeg',
+    sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+    chunkCount: typeof data.chunkCount === 'number' ? data.chunkCount : undefined,
+    durationSeconds: typeof data.durationSeconds === 'number' ? data.durationSeconds : 0,
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+    isEnabled: Boolean(data.isEnabled ?? true),
+    isDefault: Boolean(data.isDefault ?? false),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+async function createAuditLog(
+  admin: UserProfile,
+  action: string,
+  targetType: string,
+  targetId: string | null,
+  detail: string
+): Promise<void> {
+  try {
+    const id = generateFirestoreId();
+    await setDoc(doc(db, 'adminLogs', id), {
+      id,
+      adminId: admin.id,
+      adminName: admin.displayName.slice(0, 60) || 'Quản trị viên',
+      action: action.slice(0, 80),
+      targetType: targetType.slice(0, 40),
+      targetId: targetId || null,
+      detail: detail.slice(0, 500),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Audit logging should never block primary action
+  }
+}
+
+async function sendNotificationBestEffort(params: {
+  recipientId: string;
+  actor: UserProfile;
+  type: NotificationType;
+  postId: string | null;
+  commentId: string | null;
+  title: string;
+  message: string;
+}): Promise<void> {
+  if (!params.recipientId || params.recipientId === params.actor.id) return;
+  try {
+    const id = generateFirestoreId();
+    const safeActorAvatarId =
+      typeof params.actor.avatarId === 'string' && params.actor.avatarId.trim()
+        ? params.actor.avatarId.trim()
+        : null;
+    await setDoc(doc(db, 'notifications', id), {
+      id,
+      recipientId: params.recipientId,
+      actorId: params.actor.id,
+      actorName: (params.actor.displayName || '').trim().slice(0, 60) || 'Thành viên',
+      actorAvatarId: safeActorAvatarId,
+      type: params.type,
+      postId: params.postId || null,
+      commentId: params.commentId || null,
+      title: (params.title || '').trim().slice(0, 160) || 'Góc Riêng',
+      message: (params.message || '').trim().slice(0, 500),
+      isRead: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Không thể ghi thông báo tương tác:', err);
+  }
+}
+
+// ==================== AUTHENTICATION & USER SYNC ====================
+
+const inFlightUserSync = new Map<string, Promise<UserProfile>>();
+
+export async function syncAuthenticatedUser(fbUser: FirebaseUser): Promise<UserProfile> {
+  const uid = fbUser.uid;
+  const existingPromise = inFlightUserSync.get(uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const promise = syncAuthenticatedUserInternal(fbUser).finally(() => {
+    inFlightUserSync.delete(uid);
+  });
+  inFlightUserSync.set(uid, promise);
+  return promise;
+}
+
+async function syncAuthenticatedUserInternal(fbUser: FirebaseUser): Promise<UserProfile> {
+  const uid = fbUser.uid;
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const isBootstrap = fbUser.emailVerified && email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+
+  if (!fbUser.emailVerified) {
+    await signOut(auth).catch(() => {});
+    throw new Error('Tài khoản Google chưa xác minh email nên chưa thể truy cập.');
+  }
+
+  const userRef = doc(db, 'users', uid);
+  const publicRef = doc(db, 'publicProfiles', uid);
+  const adminRef = doc(db, 'admins', uid);
+
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+
+  let hasAdminDoc = false;
+  try {
+    const adminSnap = await getDoc(adminRef);
+    hasAdminDoc = adminSnap.exists();
+  } catch {
+    hasAdminDoc = false;
+  }
+
+  if (isBootstrap && !hasAdminDoc) {
+    try {
+      await setDoc(adminRef, {
+        uid,
+        grantedBy: uid,
+        createdAt: serverTimestamp(),
+      });
+      hasAdminDoc = true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `admins/${uid}`);
+    }
+  }
+
+  let publicSnap = null;
+  try {
+    publicSnap = await getDoc(publicRef);
+  } catch {
+    publicSnap = null;
+  }
+
+  if (!userSnap.exists()) {
+    const role: UserRole = isBootstrap || hasAdminDoc ? 'admin' : 'member';
+    const displayName = sanitizeDisplayName(fbUser.displayName, email);
+    const newUserDoc = {
+      uid,
+      email: email.slice(0, 180) || `${uid}@google.local`,
+      displayName,
+      avatarId: null,
+      bio: '',
+      role,
+      status: 'active' as UserStatus,
+      theme: 'light' as const,
+      readingPrefs: { ...DEFAULT_READING_PREFS },
+      notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const newPublicDoc = {
+      uid,
+      displayName,
+      avatarId: null,
+      bio: '',
+      role,
+      status: 'active' as UserStatus,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(userRef, newUserDoc);
+      if (!publicSnap || !publicSnap.exists()) {
+        batch.set(publicRef, newPublicDoc);
+      }
+      await batch.commit();
+    } catch (err) {
+      // If another tab or concurrent sign-in call created the user doc in the meantime, recover gracefully.
+      try {
+        const retrySnap = await getDoc(userRef);
+        if (retrySnap.exists()) {
+          return mapUserDocToProfile(retrySnap.data() as Record<string, unknown>);
+        }
+      } catch {
+        // Fall through to structured error
+      }
+      handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
+    }
+
+    try {
+      const fresh = await getDoc(userRef);
+      if (fresh.exists()) {
+        return mapUserDocToProfile(fresh.data() as Record<string, unknown>);
+      }
+    } catch {
+      // Fallback to in-memory profile if immediate read-back fails
+    }
+
+    return mapUserDocToProfile({
+      ...newUserDoc,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  const data = userSnap.data() as Record<string, unknown>;
+  if (!isBootstrap && data.status === 'locked') {
+    await signOut(auth).catch(() => {});
+    throw new Error('Tài khoản của bạn hiện đang bị khóa. Vui lòng liên hệ Quản trị viên.');
+  }
+
+  // Self-heal bootstrap admin or ensure publicProfile matches authoritative user doc
+  const desiredRole: UserRole = isBootstrap ? 'admin' : hasAdminDoc ? 'admin' : data.role === 'admin' ? 'admin' : 'member';
+  const desiredStatus: UserStatus = isBootstrap ? 'active' : data.status === 'locked' ? 'locked' : 'active';
+
+  const needsBootstrapHeal = isBootstrap && (data.role !== 'admin' || data.status !== 'active');
+
+  if (needsBootstrapHeal) {
+    try {
+      await updateDoc(userRef, {
+        role: 'admin',
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
+  }
+
+  if (!publicSnap || !publicSnap.exists()) {
+    try {
+      await setDoc(publicRef, {
+        uid,
+        displayName: sanitizeDisplayName(String(data.displayName || fbUser.displayName), email),
+        avatarId: typeof data.avatarId === 'string' ? data.avatarId : null,
+        bio: typeof data.bio === 'string' ? data.bio : '',
+        role: desiredRole,
+        status: desiredStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore if public profile write is deferred
+    }
+  } else if (needsBootstrapHeal) {
+    try {
+      await updateDoc(publicRef, {
+        role: 'admin',
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  return mapUserDocToProfile({
+    ...data,
+    role: desiredRole,
+    status: desiredStatus,
+  });
+}
+
+export async function checkHasAnyAdmin(): Promise<boolean> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'publicProfiles'), where('role', '==', 'admin'), limit(1))
+    );
+    return !snap.empty;
+  } catch {
+    return true;
+  }
+}
+
+export async function updateMyProfile(
+  uid: string,
+  patch: {
+    displayName?: string;
+    bio?: string;
+    theme?: 'light' | 'dark';
+    readingPrefs?: ReadingPreferences;
+    notificationPrefs?: NotificationPreferences;
+  }
+): Promise<UserProfile> {
+  const userRef = doc(db, 'users', uid);
+  const publicRef = doc(db, 'publicProfiles', uid);
+  const userUpdate: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  const publicUpdate: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  let shouldUpdatePublic = false;
+
+  if (typeof patch.displayName === 'string') {
+    const clean = patch.displayName.trim().slice(0, 60);
+    if (!clean) throw new Error('Tên hiển thị không được để trống.');
+    userUpdate.displayName = clean;
+    publicUpdate.displayName = clean;
+    shouldUpdatePublic = true;
+  }
+  if (typeof patch.bio === 'string') {
+    const cleanBio = patch.bio.trim().slice(0, 300);
+    userUpdate.bio = cleanBio;
+    publicUpdate.bio = cleanBio;
+    shouldUpdatePublic = true;
+  }
+  if (patch.theme === 'light' || patch.theme === 'dark') {
+    userUpdate.theme = patch.theme;
+  }
+  if (patch.readingPrefs) {
+    userUpdate.readingPrefs = sanitizeReadingPrefs(patch.readingPrefs);
+  }
+  if (patch.notificationPrefs) {
+    userUpdate.notificationPrefs = sanitizeNotificationPrefs(patch.notificationPrefs);
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(userRef, userUpdate);
+    if (shouldUpdatePublic) {
+      batch.update(publicRef, publicUpdate);
+    }
+    await batch.commit();
+    const fresh = await getDoc(userRef);
+    return mapUserDocToProfile(fresh.data() as Record<string, unknown>);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function updateMyAvatar(uid: string, mediaId: string | null): Promise<UserProfile> {
+  const userRef = doc(db, 'users', uid);
+  const publicRef = doc(db, 'publicProfiles', uid);
+  try {
+    const batch = writeBatch(db);
+    batch.update(userRef, {
+      avatarId: mediaId,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(publicRef, {
+      avatarId: mediaId,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    const fresh = await getDoc(userRef);
+    return mapUserDocToProfile(fresh.data() as Record<string, unknown>);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function exportMyAccountData(user: UserProfile): Promise<{
+  exportedAt: string;
+  user: {
+    id: string;
+    displayName: string;
+    email: string;
+    bio: string;
+    createdAt: string;
+  };
+  diaryEntries: DiaryEntry[];
+  voiceRecordings: VoiceRecording[];
+}> {
+  const [diaryEntries, voiceRecordings] = await Promise.all([
+    fetchMyDiaryEntries(user.id),
+    fetchMyVoiceRecordings(user.id),
+  ]);
+  return {
+    exportedAt: new Date().toISOString(),
+    user: {
+      id: user.id,
+      displayName: user.displayName,
+      email: user.email,
+      bio: user.bio,
+      createdAt: user.createdAt,
+    },
+    diaryEntries,
+    voiceRecordings,
+  };
+}
+
+export async function restoreMyDiaryEntries(
+  user: UserProfile,
+  items: Partial<DiaryEntry>[]
+): Promise<{ importedCount: number; skippedCount: number }> {
+  const existing = await fetchMyDiaryEntries(user.id);
+  const existingKeys = new Set(existing.map((e) => `${e.entryDate}::${e.title}::${e.content.slice(0, 60)}`));
+
+  let importedCount = 0;
+  let skippedCount = 0;
+
+  for (const raw of items.slice(0, 300)) {
+    const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 200) : '';
+    const content = typeof raw.content === 'string' ? raw.content.slice(0, 50000) : '';
+    if (!title && !content.trim()) {
+      skippedCount += 1;
+      continue;
+    }
+    const entryDate =
+      typeof raw.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.entryDate)
+        ? raw.entryDate
+        : getLocalTodayIso();
+    const key = `${entryDate}::${title}::${content.slice(0, 60)}`;
+    if (existingKeys.has(key)) {
+      skippedCount += 1;
+      continue;
+    }
+    existingKeys.add(key);
+
+    const visibility: PostVisibility =
+      raw.visibility === 'public' || raw.visibility === 'draft' ? raw.visibility : 'private';
+    await saveDiaryEntry(user, {
+      title,
+      content,
+      entryDate,
+      moods: sanitizeMoods(raw.moods),
+      tags: sanitizeTags(raw.tags),
+      images: [],
+      visibility,
+      isFavorite: Boolean(raw.isFavorite),
+    });
+    importedCount += 1;
+  }
+
+  return { importedCount, skippedCount };
+}
+
+export async function deleteMyAccountAndData(user: UserProfile): Promise<void> {
+  const uid = user.id;
+  // 1. Delete all user's diary entries (including subcollections)
+  const entriesSnap = await getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', uid)));
+  for (const entryDoc of entriesSnap.docs) {
+    await deleteDiaryEntry(entryDoc.id, uid);
+  }
+
+  // 2. Delete all user's voice recordings & chunks
+  const voicesSnap = await getDocs(query(collection(db, 'voiceRecordings'), where('userId', '==', uid)));
+  for (const voiceDoc of voicesSnap.docs) {
+    const vData = voiceDoc.data() as Record<string, unknown>;
+    await deleteChunkedAudioDocument('voiceRecordings', voiceDoc.id, {
+      knownChunkCount: typeof vData.chunkCount === 'number' ? vData.chunkCount : undefined,
+    });
+  }
+
+  // 3. Delete user's media assets
+  const mediaSnap = await getDocs(query(collection(db, 'media'), where('ownerId', '==', uid)));
+  for (const mediaDoc of mediaSnap.docs) {
+    await deleteDoc(mediaDoc.ref).catch(() => {});
+  }
+
+  // 4. Delete draft, bookmarks, notifications, public profile, and private user doc
+  await deleteDoc(doc(db, 'diaryDrafts', uid)).catch(() => {});
+  const bmSnap = await getDocs(collection(db, 'users', uid, 'bookmarks'));
+  for (const bm of bmSnap.docs) {
+    await deleteDoc(bm.ref).catch(() => {});
+  }
+  const notifSnap = await getDocs(query(collection(db, 'notifications'), where('recipientId', '==', uid)));
+  for (const n of notifSnap.docs) {
+    await deleteDoc(n.ref).catch(() => {});
+  }
+
+  await deleteDoc(doc(db, 'publicProfiles', uid)).catch(() => {});
+  await deleteDoc(doc(db, 'users', uid));
+}
+
+// ==================== SITE CONFIG & REAL-TIME SUBSCRIPTIONS ====================
+
+function parseAppearance(data: Record<string, unknown> | undefined): SiteAppearanceConfig {
+  const raw = (data?.data && typeof data.data === 'object' ? data.data : {}) as Partial<SiteAppearanceConfig>;
+  const merged: SiteAppearanceConfig = {
+    ...DEFAULT_APPEARANCE,
+    ...raw,
+  };
+  // Automatically refresh legacy cream-minimal hexes so existing sites inherit the upgraded lively palette
+  const isLegacyDefault =
+    merged.preset === 'cream-minimal' &&
+    merged.bgColor?.toUpperCase() === '#FAF8F3' &&
+    merged.primaryColor?.toUpperCase() === '#5B6E52';
+  if (isLegacyDefault) {
+    return {
+      ...merged,
+      primaryColor: DEFAULT_APPEARANCE.primaryColor,
+      bgColor: DEFAULT_APPEARANCE.bgColor,
+      textColor: DEFAULT_APPEARANCE.textColor,
+      buttonColor: DEFAULT_APPEARANCE.buttonColor,
+      cardColor: DEFAULT_APPEARANCE.cardColor,
+      borderColor: DEFAULT_APPEARANCE.borderColor,
+    };
+  }
+  return merged;
+}
+
+function parseBranding(data: Record<string, unknown> | undefined): SiteBrandingConfig {
+  const raw = (data?.data && typeof data.data === 'object' ? data.data : {}) as Partial<SiteBrandingConfig>;
+  return sanitizeSiteBranding(raw);
+}
+
+export function subscribeSiteSettings(
+  onAppearance: (a: SiteAppearanceConfig) => void,
+  onBranding: (b: SiteBrandingConfig) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const unsubApp = onSnapshot(
+    doc(db, 'siteSettings', 'appearance'),
+    (snap) => {
+      onAppearance(parseAppearance(snap.exists() ? (snap.data() as Record<string, unknown>) : undefined));
+    },
+    (err) => onError?.(err)
+  );
+  const unsubBrand = onSnapshot(
+    doc(db, 'siteSettings', 'branding'),
+    (snap) => {
+      onBranding(parseBranding(snap.exists() ? (snap.data() as Record<string, unknown>) : undefined));
+    },
+    (err) => onError?.(err)
+  );
+  return () => {
+    unsubApp();
+    unsubBrand();
+  };
+}
+
+export async function fetchSiteSettingsOnce(): Promise<{
+  appearance: SiteAppearanceConfig;
+  branding: SiteBrandingConfig;
+  hasAdmin: boolean;
+}> {
+  const [appSnap, brandSnap, hasAdmin] = await Promise.all([
+    getDoc(doc(db, 'siteSettings', 'appearance')),
+    getDoc(doc(db, 'siteSettings', 'branding')),
+    checkHasAnyAdmin(),
+  ]);
+  return {
+    appearance: parseAppearance(appSnap.exists() ? (appSnap.data() as Record<string, unknown>) : undefined),
+    branding: parseBranding(brandSnap.exists() ? (brandSnap.data() as Record<string, unknown>) : undefined),
+    hasAdmin,
+  };
+}
+
+export function subscribePublicMusicTracks(
+  onData: (playlists: SitePlaylist[], tracks: SiteMusicTrack[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  let latestPlaylists: SitePlaylist[] = [];
+  let latestTracks: SiteMusicTrack[] = [];
+
+  const emit = () => {
+    onData(
+      [...latestPlaylists].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt)),
+      [...latestTracks].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt))
+    );
+  };
+
+  const unsubPlaylists = onSnapshot(
+    collection(db, 'sitePlaylists'),
+    (snap) => {
+      latestPlaylists = snap.docs.map((d) => mapPlaylistDoc(d.id, d.data() as Record<string, unknown>));
+      emit();
+    },
+    (err) => onError?.(err)
+  );
+
+  const unsubTracks = onSnapshot(
+    query(collection(db, 'siteMusicTracks'), where('isEnabled', '==', true), limit(200)),
+    (snap) => {
+      latestTracks = snap.docs.map((d) => mapTrackDoc(d.id, d.data() as Record<string, unknown>));
+      emit();
+    },
+    (err) => onError?.(err)
+  );
+
+  return () => {
+    unsubPlaylists();
+    unsubTracks();
+  };
+}
+
+export async function fetchPublicMusicOnce(): Promise<{
+  playlists: SitePlaylist[];
+  tracks: SiteMusicTrack[];
+}> {
+  const [plSnap, trSnap] = await Promise.all([
+    getDocs(collection(db, 'sitePlaylists')),
+    getDocs(query(collection(db, 'siteMusicTracks'), where('isEnabled', '==', true), limit(200))),
+  ]);
+  const playlists = plSnap.docs
+    .map((d) => mapPlaylistDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+  const tracks = trSnap.docs
+    .map((d) => mapTrackDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+  return { playlists, tracks };
+}
+
+export function subscribePublicAmbientTracks(
+  onData: (tracks: SiteAmbientTrack[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'siteAmbientTracks'), where('isEnabled', '==', true), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const tracks = snap.docs
+        .map((d) => mapAmbientTrackDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+      onData(tracks);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function fetchPublicAmbientTracksOnce(): Promise<SiteAmbientTrack[]> {
+  const snap = await getDocs(
+    query(collection(db, 'siteAmbientTracks'), where('isEnabled', '==', true), limit(100))
+  );
+  return snap.docs
+    .map((d) => mapAmbientTrackDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+}
+
+export function subscribePublicFeedSignal(
+  onChange: () => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  let initialized = false;
+  const q = query(
+    collection(db, 'diaryEntries'),
+    where('visibility', '==', 'public'),
+    where('hiddenByAdmin', '==', false),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    () => {
+      if (!initialized) {
+        initialized = true;
+        return;
+      }
+      onChange();
+    },
+    (err) => onError?.(err)
+  );
+}
+
+// ==================== NOTIFICATIONS ====================
+
+function mapNotificationDoc(id: string, data: Record<string, unknown>): AppNotification {
+  const rawType = String(data.type || 'post_like');
+  const type: NotificationType =
+    rawType === 'comment_like' ||
+    rawType === 'post_bookmark' ||
+    rawType === 'comment' ||
+    rawType === 'follow'
+      ? rawType
+      : rawType === 'reply'
+        ? 'comment'
+        : 'post_like';
+  return {
+    id,
+    recipientId: String(data.recipientId || ''),
+    actorId: String(data.actorId || ''),
+    type,
+    entryId: typeof data.postId === 'string' ? data.postId : null,
+    commentId: typeof data.commentId === 'string' ? data.commentId : null,
+    postTitle: typeof data.title === 'string' ? data.title : '',
+    commentExcerpt: typeof data.message === 'string' ? data.message : '',
+    isRead: Boolean(data.isRead),
+    createdAt: toIsoString(data.createdAt),
+    actor: {
+      id: String(data.actorId || ''),
+      displayName: typeof data.actorName === 'string' ? data.actorName : 'Thành viên',
+      avatarId: typeof data.actorAvatarId === 'string' ? data.actorAvatarId : null,
+    },
+  };
+}
+
+export function subscribeUserNotifications(
+  uid: string,
+  onData: (items: AppNotification[], unreadCount: number) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapNotificationDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const unreadCount = items.filter((n) => !n.isRead).length;
+      onData(items, unreadCount);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function fetchUserNotificationsOnce(
+  uid: string,
+  maxCount = 120
+): Promise<{ notifications: AppNotification[]; unreadCount: number }> {
+  const snap = await getDocs(
+    query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(maxCount))
+  );
+  const notifications = snap.docs
+    .map((d) => mapNotificationDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return {
+    notifications,
+    unreadCount: notifications.filter((n) => !n.isRead).length,
+  };
+}
+
+export async function markNotificationReadDoc(notificationId: string): Promise<void> {
+  await updateDoc(doc(db, 'notifications', notificationId), { isRead: true });
+}
+
+export async function markAllNotificationsReadDocs(uid: string): Promise<void> {
+  const snap = await getDocs(
+    query(collection(db, 'notifications'), where('recipientId', '==', uid), limit(200))
+  );
+  const unreadDocs = snap.docs.filter((d) => !d.data()?.isRead);
+  if (unreadDocs.length === 0) return;
+  const batch = writeBatch(db);
+  unreadDocs.forEach((d) => batch.update(d.ref, { isRead: true }));
+  await batch.commit();
+}
+
+export async function deleteNotificationDoc(notificationId: string): Promise<void> {
+  await deleteDoc(doc(db, 'notifications', notificationId));
+}
+
+// ==================== COMMUNITY FEED, POSTS, COMMENTS & REACTIONS ====================
+
+async function loadPublicProfilesMap(uids: string[]): Promise<Map<string, PublicAuthorSummary>> {
+  const map = new Map<string, PublicAuthorSummary>();
+  const unique = Array.from(new Set(uids.filter(Boolean)));
+  await Promise.all(
+    unique.map(async (uid) => {
+      try {
+        const snap = await getDoc(doc(db, 'publicProfiles', uid));
+        if (snap.exists()) {
+          const d = snap.data() as Record<string, unknown>;
+          map.set(uid, {
+            id: uid,
+            displayName: typeof d.displayName === 'string' ? d.displayName : 'Thành viên',
+            avatarId: typeof d.avatarId === 'string' ? d.avatarId : null,
+            bio: typeof d.bio === 'string' ? d.bio : '',
+            joinedAt: toIsoString(d.createdAt),
+          });
+        }
+      } catch {
+        // Fallback to post snapshot
+      }
+    })
+  );
+  return map;
+}
+
+async function hydrateCommunityPosts(
+  rawDocs: { id: string; data: Record<string, unknown> }[],
+  viewerId?: string | null
+): Promise<CommunityPost[]> {
+  if (rawDocs.length === 0) return [];
+  const authorIds = rawDocs.map((item) => String(item.data.userId || ''));
+  const profilesMap = await loadPublicProfilesMap(authorIds);
+
+  let bookmarkedIds = new Set<string>();
+  if (viewerId) {
+    try {
+      const bmSnap = await getDocs(collection(db, 'users', viewerId, 'bookmarks'));
+      bookmarkedIds = new Set(bmSnap.docs.map((d) => d.id));
+    } catch {
+      bookmarkedIds = new Set();
+    }
+  }
+
+  const likedFlags = await Promise.all(
+    rawDocs.map(async (item) => {
+      if (!viewerId) return false;
+      try {
+        const likeSnap = await getDoc(doc(db, 'diaryEntries', item.id, 'likes', viewerId));
+        return likeSnap.exists();
+      } catch {
+        return false;
+      }
+    })
+  );
+
+  return rawDocs.map((item, idx) => {
+    const base = mapDiaryDoc(item.id, item.data);
+    const liveAuthor = profilesMap.get(base.userId);
+    const author: PublicAuthorSummary = liveAuthor || {
+      id: base.userId,
+      displayName: typeof item.data.authorName === 'string' ? item.data.authorName : 'Thành viên',
+      avatarId: typeof item.data.authorAvatarId === 'string' ? item.data.authorAvatarId : null,
+      bio: '',
+      joinedAt: base.createdAt,
+    };
+    return {
+      ...base,
+      author,
+      likedByMe: likedFlags[idx],
+      bookmarkedByMe: bookmarkedIds.has(base.id),
+      likesCount: base.likesCount ?? 0,
+      commentsCount: base.commentsCount ?? 0,
+    };
+  });
+}
+
+export async function fetchCommunityFeed(params: {
+  viewerId?: string | null;
+  tab: 'latest' | 'featured' | 'most_liked' | 'saved';
+  q?: string;
+  mood?: string;
+  tag?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{ posts: CommunityPost[]; total: number; page: number; totalPages: number }> {
+  const page = Math.max(1, params.page || 1);
+  const pageSize = Math.max(1, Math.min(30, params.limit || 8));
+
+  let rawDocs: { id: string; data: Record<string, unknown> }[] = [];
+
+  if (params.tab === 'saved') {
+    if (!params.viewerId) {
+      return { posts: [], total: 0, page: 1, totalPages: 1 };
+    }
+    const bmSnap = await getDocs(collection(db, 'users', params.viewerId, 'bookmarks'));
+    const entryDocs = await Promise.all(
+      bmSnap.docs.map(async (bm) => {
+        try {
+          const snap = await getDoc(doc(db, 'diaryEntries', bm.id));
+          if (!snap.exists()) {
+            deleteDoc(bm.ref).catch(() => {});
+            return null;
+          }
+          const d = snap.data() as Record<string, unknown>;
+          if (d.visibility !== 'public' || d.hiddenByAdmin === true) return null;
+          return { id: snap.id, data: d };
+        } catch {
+          return null;
+        }
+      })
+    );
+    rawDocs = entryDocs.filter((x): x is { id: string; data: Record<string, unknown> } => x !== null);
+  } else {
+    const snap = await getDocs(
+      query(
+        collection(db, 'diaryEntries'),
+        where('visibility', '==', 'public'),
+        where('hiddenByAdmin', '==', false),
+        limit(250)
+      )
+    );
+    rawDocs = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+  }
+
+  let hydrated = await hydrateCommunityPosts(rawDocs, params.viewerId);
+
+  // Client-side search & filtering (avoids composite index errors)
+  const searchLower = (params.q || '').trim().toLowerCase();
+  if (!searchLower && params.tab !== 'saved') {
+    hydrated = hydrated.filter((p) => !isLikelyTestNoiseEntry(p));
+  }
+  if (searchLower) {
+    hydrated = hydrated.filter(
+      (p) =>
+        p.title.toLowerCase().includes(searchLower) ||
+        p.content.toLowerCase().includes(searchLower) ||
+        p.author.displayName.toLowerCase().includes(searchLower) ||
+        p.tags.some((t) => t.toLowerCase().includes(searchLower))
+    );
+  }
+  if (params.mood) {
+    hydrated = hydrated.filter((p) => p.moods.includes(params.mood as MoodId));
+  }
+  if (params.tag && params.tag.trim()) {
+    const tagLower = params.tag.trim().toLowerCase();
+    hydrated = hydrated.filter((p) => p.tags.some((t) => t.toLowerCase().includes(tagLower)));
+  }
+  if (params.from) {
+    hydrated = hydrated.filter((p) => p.entryDate >= params.from!);
+  }
+  if (params.to) {
+    hydrated = hydrated.filter((p) => p.entryDate <= params.to!);
+  }
+
+  if (params.tab === 'featured') {
+    hydrated.sort((a, b) => {
+      const featDiff = (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
+      if (featDiff !== 0) return featDiff;
+      const scoreA = a.likesCount * 2 + a.commentsCount * 3;
+      const scoreB = b.likesCount * 2 + b.commentsCount * 3;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  } else if (params.tab === 'most_liked') {
+    hydrated.sort((a, b) => {
+      if (b.likesCount !== a.likesCount) return b.likesCount - a.likesCount;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  } else {
+    hydrated.sort((a, b) => {
+      if (b.entryDate !== a.entryDate) return b.entryDate.localeCompare(a.entryDate);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }
+
+  const total = hydrated.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+
+  return {
+    posts: hydrated.slice(start, start + pageSize),
+    total,
+    page: safePage,
+    totalPages,
+  };
+}
+
+export async function fetchCommunityPostDetail(
+  entryId: string,
+  viewerId?: string | null,
+  isViewerAdmin = false
+): Promise<{ post: CommunityPost; comments: PostComment[] }> {
+  const entrySnap = await getDoc(doc(db, 'diaryEntries', entryId));
+  if (!entrySnap.exists()) {
+    throw new Error('Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
+  }
+  const data = entrySnap.data() as Record<string, unknown>;
+  const isOwner = Boolean(viewerId && data.userId === viewerId);
+  if (data.visibility !== 'public' && !isOwner) {
+    throw new Error('Bài viết này không còn công khai.');
+  }
+  if (data.hiddenByAdmin === true && !isOwner && !isViewerAdmin) {
+    throw new Error('Bài viết này hiện đã được ẩn khỏi cộng đồng.');
+  }
+
+  const [post] = await hydrateCommunityPosts([{ id: entrySnap.id, data }], viewerId);
+
+  const commentsQuery = isViewerAdmin
+    ? query(
+        collection(db, 'diaryEntries', entryId, 'comments'),
+        where('isPostPublic', '==', true),
+        limit(200)
+      )
+    : query(
+        collection(db, 'diaryEntries', entryId, 'comments'),
+        where('isPostPublic', '==', true),
+        where('isHidden', '==', false),
+        limit(200)
+      );
+
+  const commentsSnap = await getDocs(commentsQuery);
+  const commentDocs = commentsSnap.docs.map((d) => ({
+    id: d.id,
+    data: d.data() as Record<string, unknown>,
+  }));
+
+  const commentProfiles = await loadPublicProfilesMap(
+    commentDocs.map((c) => String(c.data.userId || ''))
+  );
+  const likedCommentFlags = await Promise.all(
+    commentDocs.map(async (c) => {
+      if (!viewerId) return false;
+      try {
+        const snap = await getDoc(
+          doc(db, 'diaryEntries', entryId, 'comments', c.id, 'likes', viewerId)
+        );
+        return snap.exists();
+      } catch {
+        return false;
+      }
+    })
+  );
+
+  const comments: PostComment[] = commentDocs
+    .map((c, idx) => {
+      const uid = String(c.data.userId || '');
+      const liveProfile = commentProfiles.get(uid);
+      return {
+        id: c.id,
+        entryId,
+        userId: uid,
+        content: String(c.data.content || ''),
+        createdAt: toIsoString(c.data.createdAt),
+        likesCount: typeof c.data.likesCount === 'number' ? c.data.likesCount : 0,
+        likedByMe: likedCommentFlags[idx],
+        author: {
+          id: uid,
+          displayName:
+            liveProfile?.displayName ||
+            (typeof c.data.authorName === 'string' ? c.data.authorName : 'Thành viên'),
+          avatarId:
+            liveProfile?.avatarId ??
+            (typeof c.data.authorAvatarId === 'string' ? c.data.authorAvatarId : null),
+        },
+      };
+    })
+    .filter((c) => isViewerAdmin || !isLikelyTestNoiseComment(c.content))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  return { post, comments };
+}
+
+export async function togglePostLike(
+  entryId: string,
+  actor: UserProfile
+): Promise<{ liked: boolean; likesCount: number }> {
+  const entryRef = doc(db, 'diaryEntries', entryId);
+  const likeRef = doc(db, 'diaryEntries', entryId, 'likes', actor.id);
+
+  let postOwnerId = '';
+  let postTitle = '';
+
+  const result = await runTransaction(db, async (tx) => {
+    const [entrySnap, likeSnap] = await Promise.all([tx.get(entryRef), tx.get(likeRef)]);
+    if (!entrySnap.exists()) {
+      throw new Error('Bài viết không còn tồn tại.');
+    }
+    const entryData = entrySnap.data() as Record<string, unknown>;
+    postOwnerId = String(entryData.userId || '');
+    postTitle = typeof entryData.title === 'string' ? entryData.title : '';
+    const currentLikes = typeof entryData.likesCount === 'number' ? entryData.likesCount : 0;
+
+    if (likeSnap.exists()) {
+      const nextLikes = Math.max(0, currentLikes - 1);
+      tx.delete(likeRef);
+      tx.update(entryRef, { likesCount: nextLikes });
+      return { liked: false, likesCount: nextLikes };
+    } else {
+      const nextLikes = currentLikes + 1;
+      tx.set(likeRef, {
+        userId: actor.id,
+        entryId,
+        createdAt: serverTimestamp(),
+      });
+      tx.update(entryRef, { likesCount: nextLikes });
+      return { liked: true, likesCount: nextLikes };
+    }
+  });
+
+  if (result.liked && postOwnerId && postOwnerId !== actor.id) {
+    await sendNotificationBestEffort({
+      recipientId: postOwnerId,
+      actor,
+      type: 'post_like',
+      postId: entryId,
+      commentId: null,
+      title: postTitle || 'Bài viết cộng đồng',
+      message: '',
+    });
+  }
+
+  return result;
+}
+
+export async function togglePostBookmark(
+  entryId: string,
+  actor: UserProfile
+): Promise<{ bookmarked: boolean }> {
+  const bmRef = doc(db, 'users', actor.id, 'bookmarks', entryId);
+  const existing = await getDoc(bmRef);
+  if (existing.exists()) {
+    await deleteDoc(bmRef);
+    return { bookmarked: false };
+  }
+
+  const entrySnap = await getDoc(doc(db, 'diaryEntries', entryId));
+  if (!entrySnap.exists()) {
+    throw new Error('Bài viết không còn tồn tại.');
+  }
+  const entryData = entrySnap.data() as Record<string, unknown>;
+  await setDoc(bmRef, {
+    userId: actor.id,
+    entryId,
+    createdAt: serverTimestamp(),
+  });
+
+  const ownerId = String(entryData.userId || '');
+  if (ownerId && ownerId !== actor.id) {
+    await sendNotificationBestEffort({
+      recipientId: ownerId,
+      actor,
+      type: 'post_bookmark',
+      postId: entryId,
+      commentId: null,
+      title: typeof entryData.title === 'string' ? entryData.title : 'Bài viết cộng đồng',
+      message: '',
+    });
+  }
+
+  return { bookmarked: true };
+}
+
+export async function addPostComment(
+  entryId: string,
+  content: string,
+  actor: UserProfile
+): Promise<{ comment: PostComment; commentsCount: number }> {
+  const cleanContent = content.trim().slice(0, 2000);
+  if (!cleanContent) {
+    throw new Error('Nội dung bình luận không được để trống.');
+  }
+
+  const commentId = generateFirestoreId();
+  const entryRef = doc(db, 'diaryEntries', entryId);
+  const commentRef = doc(db, 'diaryEntries', entryId, 'comments', commentId);
+
+  let postOwnerId = '';
+  let postTitle = '';
+
+  const commentsCount = await runTransaction(db, async (tx) => {
+    const entrySnap = await tx.get(entryRef);
+    if (!entrySnap.exists()) {
+      throw new Error('Bài viết không còn tồn tại.');
+    }
+    const entryData = entrySnap.data() as Record<string, unknown>;
+    if (entryData.visibility !== 'public' || entryData.hiddenByAdmin === true) {
+      throw new Error('Bài viết hiện không mở bình luận.');
+    }
+    postOwnerId = String(entryData.userId || '');
+    postTitle = typeof entryData.title === 'string' ? entryData.title : '';
+    const nextCount = (typeof entryData.commentsCount === 'number' ? entryData.commentsCount : 0) + 1;
+
+    tx.set(commentRef, {
+      id: commentId,
+      entryId,
+      userId: actor.id,
+      authorName: actor.displayName.slice(0, 60) || 'Thành viên',
+      authorAvatarId: actor.avatarId || null,
+      authorRole: actor.role,
+      content: cleanContent,
+      parentCommentId: null,
+      likesCount: 0,
+      isHidden: false,
+      isPostPublic: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(entryRef, {
+      commentsCount: nextCount,
+      lastCommentId: commentId,
+    });
+    return nextCount;
+  });
+
+  if (postOwnerId && postOwnerId !== actor.id) {
+    await sendNotificationBestEffort({
+      recipientId: postOwnerId,
+      actor,
+      type: 'comment',
+      postId: entryId,
+      commentId,
+      title: postTitle || 'Bài viết cộng đồng',
+      message: cleanContent.slice(0, 200),
+    });
+  }
+
+  return {
+    comment: {
+      id: commentId,
+      entryId,
+      userId: actor.id,
+      content: cleanContent,
+      createdAt: new Date().toISOString(),
+      likesCount: 0,
+      likedByMe: false,
+      author: {
+        id: actor.id,
+        displayName: actor.displayName,
+        avatarId: actor.avatarId,
+      },
+    },
+    commentsCount,
+  };
+}
+
+export async function deletePostComment(
+  entryId: string,
+  commentId: string
+): Promise<{ commentsCount: number }> {
+  const entryRef = doc(db, 'diaryEntries', entryId);
+  const commentRef = doc(db, 'diaryEntries', entryId, 'comments', commentId);
+  const likesSnap = await getDocs(collection(db, 'diaryEntries', entryId, 'comments', commentId, 'likes'));
+
+  const nextCount = await runTransaction(db, async (tx) => {
+    const [entrySnap, commentSnap] = await Promise.all([tx.get(entryRef), tx.get(commentRef)]);
+    if (!entrySnap.exists()) {
+      throw new Error('Bài viết không còn tồn tại.');
+    }
+    if (!commentSnap.exists()) {
+      const current = entrySnap.data() as Record<string, unknown>;
+      return typeof current.commentsCount === 'number' ? current.commentsCount : 0;
+    }
+    const entryData = entrySnap.data() as Record<string, unknown>;
+    const updatedCount = Math.max(
+      0,
+      (typeof entryData.commentsCount === 'number' ? entryData.commentsCount : 1) - 1
+    );
+
+    likesSnap.docs.forEach((l) => tx.delete(l.ref));
+    tx.delete(commentRef);
+    tx.update(entryRef, {
+      commentsCount: updatedCount,
+      lastCommentId: commentId,
+    });
+    return updatedCount;
+  });
+
+  return { commentsCount: nextCount };
+}
+
+export async function toggleCommentLike(
+  entryId: string,
+  commentId: string,
+  actor: UserProfile
+): Promise<{ liked: boolean; likesCount: number }> {
+  const commentRef = doc(db, 'diaryEntries', entryId, 'comments', commentId);
+  const likeRef = doc(db, 'diaryEntries', entryId, 'comments', commentId, 'likes', actor.id);
+
+  let commentOwnerId = '';
+  let commentExcerpt = '';
+
+  const res = await runTransaction(db, async (tx) => {
+    const [commentSnap, likeSnap] = await Promise.all([tx.get(commentRef), tx.get(likeRef)]);
+    if (!commentSnap.exists()) {
+      throw new Error('Bình luận không còn tồn tại.');
+    }
+    const data = commentSnap.data() as Record<string, unknown>;
+    commentOwnerId = String(data.userId || '');
+    commentExcerpt = typeof data.content === 'string' ? data.content : '';
+    const current = typeof data.likesCount === 'number' ? data.likesCount : 0;
+
+    if (likeSnap.exists()) {
+      const next = Math.max(0, current - 1);
+      tx.delete(likeRef);
+      tx.update(commentRef, { likesCount: next });
+      return { liked: false, likesCount: next };
+    } else {
+      const next = current + 1;
+      tx.set(likeRef, {
+        userId: actor.id,
+        commentId,
+        createdAt: serverTimestamp(),
+      });
+      tx.update(commentRef, { likesCount: next });
+      return { liked: true, likesCount: next };
+    }
+  });
+
+  if (res.liked && commentOwnerId && commentOwnerId !== actor.id) {
+    await sendNotificationBestEffort({
+      recipientId: commentOwnerId,
+      actor,
+      type: 'comment_like',
+      postId: entryId,
+      commentId,
+      title: 'Bình luận của bạn',
+      message: commentExcerpt.slice(0, 200),
+    });
+  }
+
+  return res;
+}
+
+export async function submitContentReport(params: {
+  reporterId: string;
+  targetType: 'post' | 'comment';
+  targetId: string;
+  reason: string;
+}): Promise<void> {
+  const cleanReason = params.reason.trim().slice(0, 400);
+  if (cleanReason.length < 3) {
+    throw new Error('Vui lòng nhập lý do báo cáo tối thiểu 3 ký tự.');
+  }
+  const id = generateFirestoreId();
+  await setDoc(doc(db, 'reports', id), {
+    id,
+    reporterId: params.reporterId,
+    targetType: params.targetType,
+    targetId: params.targetId,
+    reason: cleanReason,
+    status: 'open',
+    resolvedBy: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+// ==================== PUBLIC PROFILES & FOLLOW ====================
+
+export async function fetchPublicProfile(
+  targetUserId: string,
+  viewerId?: string | null
+): Promise<PublicProfileData> {
+  const profileSnap = await getDoc(doc(db, 'publicProfiles', targetUserId));
+  if (!profileSnap.exists()) {
+    throw new Error('Không tìm thấy trang cá nhân này.');
+  }
+  const pData = profileSnap.data() as Record<string, unknown>;
+
+  const [postsSnap, followersCountSnap, followingCountSnap, followEdgeSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'diaryEntries'),
+        where('userId', '==', targetUserId),
+        where('visibility', '==', 'public'),
+        where('hiddenByAdmin', '==', false),
+        limit(120)
+      )
+    ),
+    getCountFromServer(collection(db, 'publicProfiles', targetUserId, 'followers')),
+    getCountFromServer(collection(db, 'publicProfiles', targetUserId, 'following')),
+    viewerId && viewerId !== targetUserId
+      ? getDoc(doc(db, 'publicProfiles', targetUserId, 'followers', viewerId))
+      : Promise.resolve(null),
+  ]);
+
+  const rawDocs = postsSnap.docs.map((d) => ({
+    id: d.id,
+    data: d.data() as Record<string, unknown>,
+  }));
+  const posts = (await hydrateCommunityPosts(rawDocs, viewerId))
+    .filter((p) => !isLikelyTestNoiseEntry(p))
+    .sort((a, b) => {
+      if (b.entryDate !== a.entryDate) return b.entryDate.localeCompare(a.entryDate);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  return {
+    id: targetUserId,
+    displayName: typeof pData.displayName === 'string' ? pData.displayName : 'Thành viên',
+    avatarId: typeof pData.avatarId === 'string' ? pData.avatarId : null,
+    bio: typeof pData.bio === 'string' ? pData.bio : '',
+    joinedAt: toIsoString(pData.createdAt),
+    publicPostCount: posts.length,
+    followersCount: followersCountSnap.data().count,
+    followingCount: followingCountSnap.data().count,
+    isFollowing: Boolean(followEdgeSnap && followEdgeSnap.exists()),
+    posts,
+  };
+}
+
+export async function toggleFollowUser(
+  targetUserId: string,
+  actor: UserProfile
+): Promise<{ isFollowing: boolean; followersCount: number }> {
+  if (targetUserId === actor.id) {
+    throw new Error('Bạn không thể tự theo dõi chính mình.');
+  }
+  const followerRef = doc(db, 'publicProfiles', targetUserId, 'followers', actor.id);
+  const followingRef = doc(db, 'publicProfiles', actor.id, 'following', targetUserId);
+  const existing = await getDoc(followerRef);
+
+  const batch = writeBatch(db);
+  let nextFollowing = false;
+  if (existing.exists()) {
+    batch.delete(followerRef);
+    batch.delete(followingRef);
+    nextFollowing = false;
+  } else {
+    batch.set(followerRef, {
+      followerId: actor.id,
+      targetUserId,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(followingRef, {
+      followerId: actor.id,
+      targetUserId,
+      createdAt: serverTimestamp(),
+    });
+    nextFollowing = true;
+  }
+  await batch.commit();
+
+  const countSnap = await getCountFromServer(
+    collection(db, 'publicProfiles', targetUserId, 'followers')
+  );
+  if (nextFollowing) {
+    await sendNotificationBestEffort({
+      recipientId: targetUserId,
+      actor,
+      type: 'follow',
+      postId: null,
+      commentId: null,
+      title: 'Người theo dõi mới',
+      message: 'đã bắt đầu theo dõi trang cá nhân của bạn.',
+    });
+  }
+
+  return {
+    isFollowing: nextFollowing,
+    followersCount: countSnap.data().count,
+  };
+}
+
+// ==================== PERSONAL DIARY & DRAFTS ====================
+
+export async function fetchMyDiaryEntries(
+  uid: string,
+  filters?: { q?: string; mood?: string; tag?: string; favorite?: boolean; visibility?: string }
+): Promise<DiaryEntry[]> {
+  const snap = await getDocs(
+    query(collection(db, 'diaryEntries'), where('userId', '==', uid), limit(500))
+  );
+  let entries = snap.docs
+    .map((d) => mapDiaryDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => {
+      if (b.entryDate !== a.entryDate) return b.entryDate.localeCompare(a.entryDate);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  if (filters?.favorite) {
+    entries = entries.filter((e) => e.isFavorite);
+  }
+  if (filters?.visibility) {
+    entries = entries.filter((e) => e.visibility === filters.visibility);
+  }
+  if (filters?.mood) {
+    entries = entries.filter((e) => e.moods.includes(filters.mood as MoodId));
+  }
+  if (filters?.tag && filters.tag.trim()) {
+    const t = filters.tag.trim().toLowerCase();
+    entries = entries.filter((e) => e.tags.some((item) => item.toLowerCase().includes(t)));
+  }
+  if (filters?.q && filters.q.trim()) {
+    const qLower = filters.q.trim().toLowerCase();
+    entries = entries.filter(
+      (e) =>
+        e.title.toLowerCase().includes(qLower) ||
+        e.content.toLowerCase().includes(qLower) ||
+        e.tags.some((item) => item.toLowerCase().includes(qLower))
+    );
+  }
+  return entries;
+}
+
+export async function fetchMyDiaryEntry(entryId: string): Promise<DiaryEntry> {
+  const snap = await getDoc(doc(db, 'diaryEntries', entryId));
+  if (!snap.exists()) {
+    throw new Error('Không tìm thấy bài viết nhật ký.');
+  }
+  return mapDiaryDoc(snap.id, snap.data() as Record<string, unknown>);
+}
+
+export async function fetchOnThisDayEntries(uid: string): Promise<DiaryEntry[]> {
+  const today = getLocalTodayIso();
+  const monthDay = today.slice(5); // MM-DD
+  const entries = await fetchMyDiaryEntries(uid);
+  return entries.filter((e) => e.entryDate !== today && e.entryDate.slice(5) === monthDay);
+}
+
+export async function saveDiaryEntry(
+  user: UserProfile,
+  input: {
+    id?: string | null;
+    title: string;
+    content: string;
+    entryDate: string;
+    moods: MoodId[];
+    tags: string[];
+    images: MediaAttachment[];
+    voiceRecordingId?: string | null;
+    visibility: PostVisibility;
+    isFavorite?: boolean;
+  }
+): Promise<DiaryEntry> {
+  const title = (input.title || '').trim().slice(0, 200);
+  const content = (input.content || '').slice(0, 50000);
+  if (!title && !content.trim()) {
+    throw new Error('Vui lòng viết tiêu đề hoặc nội dung trước khi lưu.');
+  }
+  const entryDate = /^\d{4}-\d{2}-\d{2}$/.test(input.entryDate || '')
+    ? input.entryDate
+    : getLocalTodayIso();
+  const moods = sanitizeMoods(input.moods);
+  const tags = sanitizeTags(input.tags);
+  const images = sanitizeImages(input.images);
+  const visibility: PostVisibility =
+    input.visibility === 'public' || input.visibility === 'draft' ? input.visibility : 'private';
+  const isPrivate = visibility !== 'public';
+  const wordCount = countWords(content);
+
+  const imageVisibility = visibility === 'public' ? 'public' : 'private';
+
+  if (input.id) {
+    const ref = doc(db, 'diaryEntries', input.id);
+    await updateDoc(ref, {
+      title,
+      content,
+      entryDate,
+      moods,
+      tags,
+      images,
+      visibility,
+      isPrivate,
+      isFavorite: Boolean(input.isFavorite),
+      wordCount,
+      authorName: user.displayName.slice(0, 60) || 'Thành viên',
+      authorAvatarId: user.avatarId || null,
+      updatedAt: serverTimestamp(),
+    });
+    await syncDiaryImagesVisibility(
+      images.map((i) => i.id),
+      imageVisibility
+    );
+    const fresh = await getDoc(ref);
+    return mapDiaryDoc(fresh.id, fresh.data() as Record<string, unknown>);
+  }
+
+  const newId = generateFirestoreId();
+  const ref = doc(db, 'diaryEntries', newId);
+  await setDoc(ref, {
+    id: newId,
+    userId: user.id,
+    authorName: user.displayName.slice(0, 60) || 'Thành viên',
+    authorAvatarId: user.avatarId || null,
+    title,
+    content,
+    entryDate,
+    moods,
+    tags,
+    images,
+    voiceRecordingId: input.voiceRecordingId || null,
+    visibility,
+    isPrivate,
+    isFavorite: Boolean(input.isFavorite),
+    isFeatured: false,
+    hiddenByAdmin: false,
+    wordCount,
+    likesCount: 0,
+    commentsCount: 0,
+    lastCommentId: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await syncDiaryImagesVisibility(
+    images.map((i) => i.id),
+    imageVisibility
+  );
+  const fresh = await getDoc(ref);
+  return mapDiaryDoc(fresh.id, fresh.data() as Record<string, unknown>);
+}
+
+export async function toggleDiaryFavorite(entryId: string, nextValue: boolean): Promise<DiaryEntry> {
+  const ref = doc(db, 'diaryEntries', entryId);
+  await updateDoc(ref, {
+    isFavorite: nextValue,
+    updatedAt: serverTimestamp(),
+  });
+  const fresh = await getDoc(ref);
+  return mapDiaryDoc(fresh.id, fresh.data() as Record<string, unknown>);
+}
+
+export async function deleteDiaryEntry(entryId: string, actorId?: string): Promise<void> {
+  const entryRef = doc(db, 'diaryEntries', entryId);
+  const entrySnap = await getDoc(entryRef);
+  if (!entrySnap.exists()) return;
+  const entryData = entrySnap.data() as Record<string, unknown>;
+  const images = sanitizeImages(entryData.images as MediaAttachment[]);
+
+  const [likesSnap, commentsSnap] = await Promise.all([
+    getDocs(collection(db, 'diaryEntries', entryId, 'likes')),
+    getDocs(collection(db, 'diaryEntries', entryId, 'comments')),
+  ]);
+
+  const commentLikesSnaps = await Promise.all(
+    commentsSnap.docs.map((c) => getDocs(collection(c.ref, 'likes')))
+  );
+
+  // Batch all subcollection deletes + parent entryRef delete together so
+  // !existsAfter(/diaryEntries/{entryId}) and !existsAfter(.../comments/{commentId})
+  // are satisfied atomically in Firestore Rules!
+  const batch = writeBatch(db);
+  commentLikesSnaps.forEach((snap) => snap.docs.forEach((l) => batch.delete(l.ref)));
+  commentsSnap.docs.forEach((c) => batch.delete(c.ref));
+  likesSnap.docs.forEach((l) => batch.delete(l.ref));
+  batch.delete(entryRef);
+  await batch.commit();
+
+  if (actorId) {
+    await deleteDoc(doc(db, 'users', actorId, 'bookmarks', entryId)).catch(() => {});
+  }
+  await Promise.all(images.map((img) => deleteDoc(doc(db, 'media', img.id)).catch(() => {})));
+}
+
+export async function fetchCurrentDraft(uid: string): Promise<DiaryDraft | null> {
+  const snap = await getDoc(doc(db, 'diaryDrafts', uid));
+  if (!snap.exists()) return null;
+  const d = snap.data() as Record<string, unknown>;
+  const visibility: PostVisibility =
+    d.visibility === 'public' || d.visibility === 'draft' ? d.visibility : 'private';
+  return {
+    editingEntryId: typeof d.editingEntryId === 'string' ? d.editingEntryId : null,
+    title: typeof d.title === 'string' ? d.title : '',
+    content: typeof d.content === 'string' ? d.content : '',
+    entryDate: typeof d.entryDate === 'string' ? d.entryDate : getLocalTodayIso(),
+    moods: sanitizeMoods(d.moods as MoodId[]),
+    tags: sanitizeTags(d.tags as string[]),
+    images: sanitizeImages(d.images as MediaAttachment[]),
+    visibility,
+    isPrivate: visibility !== 'public',
+    updatedAt: toIsoString(d.updatedAt),
+  };
+}
+
+export async function saveCurrentDraft(
+  uid: string,
+  draft: Omit<DiaryDraft, 'updatedAt'>
+): Promise<DiaryDraft> {
+  const entryDate = /^\d{4}-\d{2}-\d{2}$/.test(draft.entryDate || '')
+    ? draft.entryDate
+    : getLocalTodayIso();
+  const visibility: PostVisibility =
+    draft.visibility === 'public' || draft.visibility === 'draft' ? draft.visibility : 'private';
+  const payload = {
+    userId: uid,
+    editingEntryId: draft.editingEntryId || null,
+    title: (draft.title || '').slice(0, 200),
+    content: (draft.content || '').slice(0, 50000),
+    entryDate,
+    moods: sanitizeMoods(draft.moods),
+    tags: sanitizeTags(draft.tags),
+    images: sanitizeImages(draft.images),
+    visibility,
+    isPrivate: visibility !== 'public',
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(doc(db, 'diaryDrafts', uid), payload);
+  return {
+    ...draft,
+    entryDate,
+    moods: payload.moods,
+    tags: payload.tags,
+    images: payload.images,
+    visibility,
+    isPrivate: payload.isPrivate,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function deleteCurrentDraft(uid: string): Promise<void> {
+  await deleteDoc(doc(db, 'diaryDrafts', uid)).catch(() => {});
+}
+
+// ==================== VOICE DIARY RECORDINGS ====================
+
+export async function fetchMyVoiceRecordings(uid: string): Promise<VoiceRecording[]> {
+  const snap = await getDocs(
+    query(collection(db, 'voiceRecordings'), where('userId', '==', uid), limit(250))
+  );
+  return snap.docs
+    .map((d) => mapVoiceDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => {
+      if (b.recordedDate !== a.recordedDate) return b.recordedDate.localeCompare(a.recordedDate);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+}
+
+export async function createVoiceRecording(
+  user: UserProfile,
+  params: {
+    audioBlob: Blob;
+    title: string;
+    transcript: string;
+    durationSeconds: number;
+    moods: MoodId[];
+    recordedDate: string;
+    saveAsDiary?: boolean;
+    diaryTitle?: string;
+    visibility?: PostVisibility;
+  }
+): Promise<{ voice: VoiceRecording; diaryEntry: DiaryEntry | null }> {
+  const voiceId = generateFirestoreId();
+  const title = (params.title || '').trim().slice(0, 180) || 'Nhật ký giọng nói';
+  const transcript = (params.transcript || '').trim().slice(0, 30000);
+  const recordedDate = /^\d{4}-\d{2}-\d{2}$/.test(params.recordedDate || '')
+    ? params.recordedDate
+    : getLocalTodayIso();
+  const moods = sanitizeMoods(params.moods);
+  const durationSeconds = Math.max(0, Math.min(7200, Math.round(params.durationSeconds || 0)));
+  const mimeType = (params.audioBlob.type || 'audio/webm').split(';')[0].trim().slice(0, 64) || 'audio/webm';
+
+  await writeChunkedAudioDocument({
+    collectionName: 'voiceRecordings',
+    docId: voiceId,
+    blob: params.audioBlob,
+    parentPayload: {
+      id: voiceId,
+      userId: user.id,
+      title,
+      transcript,
+      mimeType,
+      durationSeconds,
+      moods,
+      recordedDate,
+      diaryEntryId: null,
+      createdAt: serverTimestamp(),
+    },
+  });
+
+  let diaryEntry: DiaryEntry | null = null;
+  if (params.saveAsDiary) {
+    const contentText = transcript || `Bản ghi giọng nói (${title})`;
+    diaryEntry = await saveDiaryEntry(user, {
+      title: (params.diaryTitle || title).trim().slice(0, 200) || title,
+      content: contentText,
+      entryDate: recordedDate,
+      moods,
+      tags: ['Giọng nói'],
+      images: [],
+      voiceRecordingId: voiceId,
+      visibility: params.visibility || 'private',
+    });
+    await updateDoc(doc(db, 'voiceRecordings', voiceId), {
+      diaryEntryId: diaryEntry.id,
+    });
+  }
+
+  const fresh = await getDoc(doc(db, 'voiceRecordings', voiceId));
+  return {
+    voice: mapVoiceDoc(fresh.id, fresh.data() as Record<string, unknown>),
+    diaryEntry,
+  };
+}
+
+export async function updateVoiceRecording(
+  voiceId: string,
+  patch: { title?: string; transcript?: string; diaryEntryId?: string | null }
+): Promise<VoiceRecording> {
+  const updatePayload: Record<string, unknown> = {};
+  if (typeof patch.title === 'string') {
+    const clean = patch.title.trim().slice(0, 180);
+    if (!clean) throw new Error('Tiêu đề ghi âm không được để trống.');
+    updatePayload.title = clean;
+  }
+  if (typeof patch.transcript === 'string') {
+    updatePayload.transcript = patch.transcript.slice(0, 30000);
+  }
+  if ('diaryEntryId' in patch) {
+    updatePayload.diaryEntryId = patch.diaryEntryId ?? null;
+  }
+  await updateDoc(doc(db, 'voiceRecordings', voiceId), updatePayload);
+  const fresh = await getDoc(doc(db, 'voiceRecordings', voiceId));
+  return mapVoiceDoc(fresh.id, fresh.data() as Record<string, unknown>);
+}
+
+export async function deleteVoiceRecording(voice: VoiceRecording): Promise<void> {
+  await deleteChunkedAudioDocument('voiceRecordings', voice.id, {
+    knownChunkCount: voice.chunkCount,
+  });
+}
+
+// ==================== DASHBOARD ANALYTICS ====================
+
+export interface DashboardOverviewData {
+  range: 'day' | 'week' | 'month' | 'year';
+  month: string;
+  summary: {
+    totalEntries: number;
+    totalAllEntries: number;
+    moodLoggedDays: number;
+    voiceCount: number;
+    streakDays: number;
+    totalWords: number;
+  };
+  moodDistribution: {
+    id: MoodId;
+    label: string;
+    emoji: string;
+    dotColor: string;
+    count: number;
+  }[];
+  trend7Days: {
+    date: string;
+    label: string;
+    avgValence: number | null;
+    primaryMood: MoodId | null;
+    entryCount: number;
+  }[];
+  trend30Days: {
+    date: string;
+    label: string;
+    avgValence: number | null;
+    primaryMood: MoodId | null;
+    entryCount: number;
+  }[];
+  calendarDays: Record<
+    string,
+    {
+      date: string;
+      moods: MoodId[];
+      entries: DiaryEntry[];
+      voices: VoiceRecording[];
+    }
+  >;
+  unloggedDaysInMonth: string[];
+  habits: {
+    timeBuckets: { id: string; label: string; count: number }[];
+    monthlyCounts: { month: string; label: string; count: number }[];
+  };
+}
+
+export async function computeDashboardOverview(
+  uid: string,
+  range: 'day' | 'week' | 'month' | 'year',
+  monthParamInput?: string
+): Promise<DashboardOverviewData> {
+  const todayStr = getLocalTodayIso();
+  const monthParam =
+    monthParamInput && /^\d{4}-\d{2}$/.test(monthParamInput)
+      ? monthParamInput
+      : todayStr.slice(0, 7);
+
+  const [allEntries, allVoices] = await Promise.all([
+    fetchMyDiaryEntries(uid),
+    fetchMyVoiceRecordings(uid),
+  ]);
+
+  const todayDate = new Date(`${todayStr}T00:00:00`);
+  const isInRange = (dateStr: string): boolean => {
+    if (range === 'day') return dateStr === todayStr;
+    const d = new Date(`${dateStr}T00:00:00`);
+    const diffDays = Math.floor((todayDate.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+    if (range === 'week') return diffDays >= 0 && diffDays < 7;
+    if (range === 'month') return diffDays >= 0 && diffDays < 30;
+    if (range === 'year') return dateStr.slice(0, 4) === todayStr.slice(0, 4);
+    return true;
+  };
+
+  const filteredEntries = allEntries.filter((e) => isInRange(e.entryDate));
+  const filteredVoices = allVoices.filter((v) => isInRange(v.recordedDate));
+
+  const loggedDatesAll = new Set<string>();
+  for (const e of allEntries) {
+    if (e.moods.length > 0 || e.content.trim().length > 0) loggedDatesAll.add(e.entryDate);
+  }
+  for (const v of allVoices) {
+    if (v.moods.length > 0) loggedDatesAll.add(v.recordedDate);
+  }
+
+  const filteredMoodDays = new Set<string>();
+  for (const e of filteredEntries) {
+    if (e.moods.length > 0) filteredMoodDays.add(e.entryDate);
+  }
+  for (const v of filteredVoices) {
+    if (v.moods.length > 0) filteredMoodDays.add(v.recordedDate);
+  }
+
+  const fmt = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  let streak = 0;
+  const cursor = new Date(todayDate);
+  if (!loggedDatesAll.has(fmt(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (loggedDatesAll.has(fmt(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  const totalWords = filteredEntries.reduce((sum, e) => sum + e.wordCount, 0);
+
+  const moodCounts: Record<string, number> = {};
+  for (const m of MOOD_LIST) moodCounts[m.id] = 0;
+  for (const e of filteredEntries) {
+    for (const m of e.moods) moodCounts[m] = (moodCounts[m] || 0) + 1;
+  }
+  for (const v of filteredVoices) {
+    for (const m of v.moods) moodCounts[m] = (moodCounts[m] || 0) + 1;
+  }
+
+  const buildSeries = (days: number) => {
+    const series: {
+      date: string;
+      label: string;
+      avgValence: number | null;
+      primaryMood: MoodId | null;
+      entryCount: number;
+    }[] = [];
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const dt = new Date(todayDate);
+      dt.setDate(dt.getDate() - i);
+      const dateStr = fmt(dt);
+      const dayEntries = allEntries.filter((e) => e.entryDate === dateStr);
+      const dayVoices = allVoices.filter((v) => v.recordedDate === dateStr);
+      const moodsForDay: MoodId[] = [];
+      for (const e of dayEntries) moodsForDay.push(...e.moods);
+      for (const v of dayVoices) moodsForDay.push(...v.moods);
+
+      let avgValence: number | null = null;
+      let primaryMood: MoodId | null = null;
+      if (moodsForDay.length > 0) {
+        const sum = moodsForDay.reduce((s, m) => s + (MOOD_MAP[m]?.valence ?? 3), 0);
+        avgValence = Number((sum / moodsForDay.length).toFixed(2));
+        primaryMood = moodsForDay[0];
+      }
+      series.push({
+        date: dateStr,
+        label: `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`,
+        avgValence,
+        primaryMood,
+        entryCount: dayEntries.length,
+      });
+    }
+    return series;
+  };
+
+  const [selYearStr, selMonthStr] = monthParam.split('-');
+  const selYear = Number(selYearStr);
+  const selMonth = Number(selMonthStr);
+  const daysInMonth = new Date(selYear, selMonth, 0).getDate();
+  const calendarDays: DashboardOverviewData['calendarDays'] = {};
+  const unloggedDaysInMonth: string[] = [];
+
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const dateStr = `${monthParam}-${String(d).padStart(2, '0')}`;
+    const dayEntries = allEntries.filter((e) => e.entryDate === dateStr);
+    const dayVoices = allVoices.filter((v) => v.recordedDate === dateStr);
+    const moodsForDay: MoodId[] = [];
+    for (const e of dayEntries) moodsForDay.push(...e.moods);
+    for (const v of dayVoices) moodsForDay.push(...v.moods);
+
+    if (dayEntries.length > 0 || dayVoices.length > 0) {
+      calendarDays[dateStr] = {
+        date: dateStr,
+        moods: Array.from(new Set(moodsForDay)),
+        entries: dayEntries,
+        voices: dayVoices,
+      };
+    } else if (dateStr <= todayStr) {
+      unloggedDaysInMonth.push(dateStr);
+    }
+  }
+
+  const timeBuckets = [
+    { id: 'morning', label: 'Sáng (05:00 – 11:59)', count: 0 },
+    { id: 'afternoon', label: 'Chiều (12:00 – 17:59)', count: 0 },
+    { id: 'evening', label: 'Tối (18:00 – 21:59)', count: 0 },
+    { id: 'night', label: 'Đêm muộn (22:00 – 04:59)', count: 0 },
+  ];
+  for (const e of filteredEntries) {
+    const hour = new Date(e.createdAt).getHours();
+    if (hour >= 5 && hour < 12) timeBuckets[0].count += 1;
+    else if (hour >= 12 && hour < 18) timeBuckets[1].count += 1;
+    else if (hour >= 18 && hour < 22) timeBuckets[2].count += 1;
+    else timeBuckets[3].count += 1;
+  }
+
+  const monthlyCounts: { month: string; label: string; count: number }[] = [];
+  for (let m = 1; m <= 12; m += 1) {
+    const ym = `${selYear}-${String(m).padStart(2, '0')}`;
+    const count = allEntries.filter((e) => e.entryDate.startsWith(ym)).length;
+    monthlyCounts.push({ month: ym, label: `T${m}`, count });
+  }
+
+  return {
+    range,
+    month: monthParam,
+    summary: {
+      totalEntries: filteredEntries.length,
+      totalAllEntries: allEntries.length,
+      moodLoggedDays: filteredMoodDays.size,
+      voiceCount: filteredVoices.length,
+      streakDays: streak,
+      totalWords,
+    },
+    moodDistribution: MOOD_LIST.map((m) => ({
+      id: m.id,
+      label: m.label,
+      emoji: m.emoji,
+      dotColor: m.dotColor,
+      count: moodCounts[m.id] || 0,
+    })),
+    trend7Days: buildSeries(7),
+    trend30Days: buildSeries(30),
+    calendarDays,
+    unloggedDaysInMonth,
+    habits: { timeBuckets, monthlyCounts },
+  };
+}
+
+// ==================== ADMIN DASHBOARD SERVICE ====================
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  newUsers7d: number;
+  totalPosts: number;
+  publicPosts: number;
+  privatePosts: number;
+  draftPosts: number;
+  totalComments: number;
+  totalLikes: number;
+  pendingReports: number;
+  totalMusicTracks: number;
+  storageBytes: number;
+}
+
+export interface AdminUserRow {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarId: string | null;
+  bio: string;
+  role: 'member' | 'admin';
+  status: 'active' | 'locked';
+  createdAt: string;
+  postCount: number;
+  publicPostCount: number;
+}
+
+export interface AdminPostRow {
+  id: string;
+  userId: string;
+  title: string;
+  content: string;
+  entryDate: string;
+  visibility: 'public' | 'private' | 'draft';
+  isFeatured?: boolean;
+  hiddenByAdmin?: boolean;
+  likesCount?: number;
+  commentsCount?: number;
+  authorName: string;
+  authorEmail: string;
+}
+
+export interface AdminCommentRow {
+  id: string;
+  entry_id: string;
+  content: string;
+  created_at: string;
+  author_name: string;
+  post_title: string;
+}
+
+export interface AdminReportRow {
+  id: string;
+  target_type: 'post' | 'comment';
+  target_id: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  created_at: string;
+  reporter_name: string;
+}
+
+export interface AdminPlaylistRow {
+  id: string;
+  name: string;
+  description: string;
+  sort_order: number;
+}
+
+export interface AdminLogRow {
+  id: string;
+  admin_name: string | null;
+  action: string;
+  detail: string;
+  created_at: string;
+}
+
+export async function fetchAdminOverview(adminUid: string): Promise<{
+  stats: AdminOverviewStats;
+  recentLogs: AdminLogRow[];
+}> {
+  const [
+    usersSnap,
+    publicPostsSnap,
+    ownPostsSnap,
+    commentsSnap,
+    reportsSnap,
+    tracksSnap,
+    ambientSnap,
+    logsSnap,
+  ] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500))),
+    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(200))),
+    getDocs(query(collectionGroup(db, 'comments'), where('isPostPublic', '==', true), limit(500))),
+    getDocs(query(collection(db, 'reports'), where('status', '==', 'open'), limit(200))),
+    getDocs(collection(db, 'siteMusicTracks')),
+    getDocs(collection(db, 'siteAmbientTracks')),
+    getDocs(query(collection(db, 'adminLogs'), limit(120))),
+  ]);
+
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  let newUsers7d = 0;
+  usersSnap.docs.forEach((d) => {
+    const ts = Date.parse(toIsoString((d.data() as Record<string, unknown>).createdAt));
+    if (!Number.isNaN(ts) && ts >= sevenDaysAgo) newUsers7d += 1;
+  });
+
+  let totalLikes = 0;
+  publicPostsSnap.docs.forEach((d) => {
+    const likes = (d.data() as Record<string, unknown>).likesCount;
+    if (typeof likes === 'number') totalLikes += likes;
+  });
+
+  let ownPrivate = 0;
+  let ownDraft = 0;
+  ownPostsSnap.docs.forEach((d) => {
+    const v = (d.data() as Record<string, unknown>).visibility;
+    if (v === 'private') ownPrivate += 1;
+    else if (v === 'draft') ownDraft += 1;
+  });
+
+  let storageBytes = 0;
+  tracksSnap.docs.forEach((d) => {
+    const b = (d.data() as Record<string, unknown>).sizeBytes;
+    if (typeof b === 'number') storageBytes += b;
+  });
+  ambientSnap.docs.forEach((d) => {
+    const b = (d.data() as Record<string, unknown>).sizeBytes;
+    if (typeof b === 'number') storageBytes += b;
+  });
+
+  const recentLogs: AdminLogRow[] = logsSnap.docs
+    .map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        admin_name: typeof data.adminName === 'string' ? data.adminName : null,
+        action: String(data.action || ''),
+        detail: String(data.detail || ''),
+        created_at: toIsoString(data.createdAt),
+      };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 15);
+
+  return {
+    stats: {
+      totalUsers: usersSnap.size,
+      newUsers7d,
+      totalPosts: publicPostsSnap.size + ownPrivate + ownDraft,
+      publicPosts: publicPostsSnap.size,
+      privatePosts: ownPrivate,
+      draftPosts: ownDraft,
+      totalComments: commentsSnap.size,
+      totalLikes,
+      pendingReports: reportsSnap.size,
+      totalMusicTracks: tracksSnap.size + ambientSnap.size,
+      storageBytes,
+    },
+    recentLogs,
+  };
+}
+
+export async function fetchAdminUsers(search?: string): Promise<AdminUserRow[]> {
+  const [usersSnap, publicPostsSnap] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500))),
+  ]);
+
+  const publicCounts = new Map<string, number>();
+  publicPostsSnap.docs.forEach((d) => {
+    const uid = String((d.data() as Record<string, unknown>).userId || '');
+    publicCounts.set(uid, (publicCounts.get(uid) || 0) + 1);
+  });
+
+  let rows: AdminUserRow[] = usersSnap.docs.map((d) => {
+    const u = mapUserDocToProfile(d.data() as Record<string, unknown>);
+    const pubCount = publicCounts.get(u.id) || 0;
+    return {
+      id: u.id,
+      email: u.email,
+      displayName: u.displayName,
+      avatarId: u.avatarId,
+      bio: u.bio,
+      role: u.role,
+      status: u.status,
+      createdAt: u.createdAt,
+      postCount: pubCount,
+      publicPostCount: pubCount,
+    };
+  });
+
+  const qLower = (search || '').trim().toLowerCase();
+  if (qLower) {
+    rows = rows.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(qLower) ||
+        u.email.toLowerCase().includes(qLower)
+    );
+  }
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function adminSetUserStatus(
+  admin: UserProfile,
+  targetUserId: string,
+  status: 'active' | 'locked'
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', targetUserId), { status, updatedAt: serverTimestamp() });
+  batch.update(doc(db, 'publicProfiles', targetUserId), { status, updatedAt: serverTimestamp() });
+  await batch.commit();
+  await createAuditLog(
+    admin,
+    status === 'locked' ? 'lock_user' : 'unlock_user',
+    'user',
+    targetUserId,
+    `${status === 'locked' ? 'Khóa' : 'Mở khóa'} tài khoản ${targetUserId}`
+  );
+}
+
+export async function adminSetUserRole(
+  admin: UserProfile,
+  targetUserId: string,
+  role: 'member' | 'admin'
+): Promise<void> {
+  if (role === 'admin') {
+    await setDoc(doc(db, 'admins', targetUserId), {
+      uid: targetUserId,
+      grantedBy: admin.id,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    await deleteDoc(doc(db, 'admins', targetUserId));
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', targetUserId), { role, updatedAt: serverTimestamp() });
+  batch.update(doc(db, 'publicProfiles', targetUserId), { role, updatedAt: serverTimestamp() });
+  await batch.commit();
+  await createAuditLog(
+    admin,
+    role === 'admin' ? 'grant_admin' : 'revoke_admin',
+    'user',
+    targetUserId,
+    `Cập nhật quyền thành ${role}`
+  );
+}
+
+export async function adminDeleteUserAccountData(
+  admin: UserProfile,
+  targetUser: AdminUserRow
+): Promise<void> {
+  // Delete public posts by that user (private posts remain inaccessible per strict privacy rules)
+  const pubSnap = await getDocs(
+    query(
+      collection(db, 'diaryEntries'),
+      where('userId', '==', targetUser.id),
+      where('visibility', '==', 'public')
+    )
+  );
+  for (const postDoc of pubSnap.docs) {
+    await deleteDiaryEntry(postDoc.id);
+  }
+  await deleteDoc(doc(db, 'admins', targetUser.id)).catch(() => {});
+  await deleteDoc(doc(db, 'publicProfiles', targetUser.id)).catch(() => {});
+  await deleteDoc(doc(db, 'users', targetUser.id));
+  await createAuditLog(
+    admin,
+    'delete_user',
+    'user',
+    targetUser.id,
+    `Xóa hồ sơ tài khoản ${targetUser.email}`
+  );
+}
+
+export async function fetchAdminModerationData(
+  adminUid: string,
+  params?: { search?: string; visibility?: string }
+): Promise<{
+  posts: AdminPostRow[];
+  comments: AdminCommentRow[];
+  reports: AdminReportRow[];
+}> {
+  const [usersSnap, publicPostsSnap, ownPostsSnap, commentsSnap, reportsSnap] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(300))),
+    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(200))),
+    getDocs(query(collectionGroup(db, 'comments'), where('isPostPublic', '==', true), limit(300))),
+    getDocs(query(collection(db, 'reports'), limit(200))),
+  ]);
+
+  const usersMap = new Map<string, { displayName: string; email: string }>();
+  usersSnap.docs.forEach((d) => {
+    const data = d.data() as Record<string, unknown>;
+    usersMap.set(d.id, {
+      displayName: typeof data.displayName === 'string' ? data.displayName : 'Thành viên',
+      email: typeof data.email === 'string' ? data.email : '',
+    });
+  });
+
+  const postMap = new Map<string, AdminPostRow>();
+  const ingestPost = (id: string, raw: Record<string, unknown>) => {
+    const mapped = mapDiaryDoc(id, raw);
+    const author = usersMap.get(mapped.userId);
+    postMap.set(id, {
+      id: mapped.id,
+      userId: mapped.userId,
+      title: mapped.title,
+      content: mapped.content,
+      entryDate: mapped.entryDate,
+      visibility: mapped.visibility,
+      isFeatured: mapped.isFeatured,
+      hiddenByAdmin: mapped.hiddenByAdmin,
+      likesCount: mapped.likesCount,
+      commentsCount: mapped.commentsCount,
+      authorName:
+        author?.displayName ||
+        (typeof raw.authorName === 'string' ? raw.authorName : 'Thành viên'),
+      authorEmail: author?.email || '',
+    });
+  };
+  publicPostsSnap.docs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
+  ownPostsSnap.docs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
+
+  let posts = Array.from(postMap.values()).sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  if (params?.visibility) {
+    posts = posts.filter((p) => p.visibility === params.visibility);
+  }
+  const qLower = (params?.search || '').trim().toLowerCase();
+  if (qLower) {
+    posts = posts.filter(
+      (p) =>
+        p.title.toLowerCase().includes(qLower) ||
+        p.content.toLowerCase().includes(qLower) ||
+        p.authorName.toLowerCase().includes(qLower) ||
+        p.authorEmail.toLowerCase().includes(qLower)
+    );
+  }
+
+  const comments: AdminCommentRow[] = commentsSnap.docs
+    .map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const entryId = String(data.entryId || '');
+      const parentPost = postMap.get(entryId);
+      const author = usersMap.get(String(data.userId || ''));
+      return {
+        id: d.id,
+        entry_id: entryId,
+        content: String(data.content || ''),
+        created_at: toIsoString(data.createdAt),
+        author_name:
+          author?.displayName ||
+          (typeof data.authorName === 'string' ? data.authorName : 'Thành viên'),
+        post_title: parentPost?.title || 'Bài viết cộng đồng',
+      };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  const reports: AdminReportRow[] = reportsSnap.docs
+    .map((d): AdminReportRow => {
+      const data = d.data() as Record<string, unknown>;
+      const reporter = usersMap.get(String(data.reporterId || ''));
+      const rawStatus = String(data.status || 'open');
+      return {
+        id: d.id,
+        target_type: data.targetType === 'comment' ? 'comment' : 'post',
+        target_id: String(data.targetId || ''),
+        reason: String(data.reason || ''),
+        status:
+          rawStatus === 'resolved' || rawStatus === 'dismissed' ? rawStatus : 'open',
+        created_at: toIsoString(data.createdAt),
+        reporter_name: reporter?.displayName || 'Thành viên',
+      };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  return { posts, comments, reports };
+}
+
+export async function adminToggleHidePost(admin: UserProfile, post: AdminPostRow): Promise<void> {
+  const nextHidden = !post.hiddenByAdmin;
+  await updateDoc(doc(db, 'diaryEntries', post.id), {
+    hiddenByAdmin: nextHidden,
+    updatedAt: serverTimestamp(),
+  });
+  await createAuditLog(
+    admin,
+    nextHidden ? 'hide_post' : 'unhide_post',
+    'post',
+    post.id,
+    `${nextHidden ? 'Ẩn' : 'Hiện'} bài viết "${post.title || '(Không tiêu đề)'}"`
+  );
+}
+
+export async function adminToggleFeaturePost(admin: UserProfile, post: AdminPostRow): Promise<void> {
+  const nextFeatured = !post.isFeatured;
+  await updateDoc(doc(db, 'diaryEntries', post.id), {
+    isFeatured: nextFeatured,
+    updatedAt: serverTimestamp(),
+  });
+  await createAuditLog(
+    admin,
+    nextFeatured ? 'feature_post' : 'unfeature_post',
+    'post',
+    post.id,
+    `${nextFeatured ? 'Ghim nổi bật' : 'Bỏ nổi bật'} bài viết "${post.title || '(Không tiêu đề)'}"`
+  );
+}
+
+export async function adminDeletePublicPost(admin: UserProfile, post: AdminPostRow): Promise<void> {
+  await deleteDiaryEntry(post.id, admin.id);
+  await createAuditLog(
+    admin,
+    'delete_post',
+    'post',
+    post.id,
+    `Xóa bài viết "${post.title || '(Không tiêu đề)'}"`
+  );
+}
+
+export async function adminDeletePublicComment(
+  admin: UserProfile,
+  comment: AdminCommentRow
+): Promise<void> {
+  await deletePostComment(comment.entry_id, comment.id);
+  await createAuditLog(
+    admin,
+    'delete_comment',
+    'comment',
+    comment.id,
+    `Xóa bình luận "${comment.content.slice(0, 80)}"`
+  );
+}
+
+export async function adminResolveReport(
+  admin: UserProfile,
+  reportId: string,
+  status: 'resolved' | 'dismissed'
+): Promise<void> {
+  await updateDoc(doc(db, 'reports', reportId), {
+    status,
+    resolvedBy: admin.id,
+    updatedAt: serverTimestamp(),
+  });
+  await createAuditLog(
+    admin,
+    'resolve_report',
+    'report',
+    reportId,
+    `Cập nhật báo cáo thành ${status}`
+  );
+}
+
+export async function adminLoadMusicLibrary(): Promise<{
+  playlists: AdminPlaylistRow[];
+  tracks: SiteMusicTrack[];
+}> {
+  const [plSnap, trSnap] = await Promise.all([
+    getDocs(collection(db, 'sitePlaylists')),
+    getDocs(collection(db, 'siteMusicTracks')),
+  ]);
+  const playlists: AdminPlaylistRow[] = plSnap.docs
+    .map((d) => {
+      const p = mapPlaylistDoc(d.id, d.data() as Record<string, unknown>);
+      return {
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        sort_order: p.sortOrder,
+      };
+    })
+    .sort((a, b) => a.sort_order - b.sort_order);
+
+  const tracks = trSnap.docs
+    .map((d) => mapTrackDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+
+  return { playlists, tracks };
+}
+
+export async function adminCreatePlaylist(
+  admin: UserProfile,
+  name: string,
+  description: string
+): Promise<void> {
+  const cleanName = name.trim().slice(0, 100);
+  if (!cleanName) throw new Error('Vui lòng nhập tên playlist.');
+  const id = generateFirestoreId();
+  const existing = await getDocs(collection(db, 'sitePlaylists'));
+  await setDoc(doc(db, 'sitePlaylists', id), {
+    id,
+    title: cleanName,
+    description: description.trim().slice(0, 240),
+    sortOrder: existing.size,
+    createdBy: admin.id,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await createAuditLog(admin, 'create_playlist', 'playlist', id, `Tạo playlist "${cleanName}"`);
+}
+
+export async function adminDeletePlaylist(
+  admin: UserProfile,
+  playlist: AdminPlaylistRow
+): Promise<void> {
+  const tracksSnap = await getDocs(
+    query(collection(db, 'siteMusicTracks'), where('playlistId', '==', playlist.id))
+  );
+  await Promise.all(
+    tracksSnap.docs.map((d) =>
+      updateDoc(d.ref, { playlistId: null, updatedAt: serverTimestamp() }).catch(() => {})
+    )
+  );
+  await deleteDoc(doc(db, 'sitePlaylists', playlist.id));
+  await createAuditLog(
+    admin,
+    'delete_playlist',
+    'playlist',
+    playlist.id,
+    `Xóa playlist "${playlist.name}"`
+  );
+}
+
+export async function adminUploadMusicTrack(
+  admin: UserProfile,
+  params: {
+    audioFile: File;
+    coverFile?: File | null;
+    preUploadedCoverMediaId?: string | null;
+    sortOrder?: number;
+    title: string;
+    artist: string;
+    playlistId: string | null;
+    durationSeconds: number;
+    isDefault: boolean;
+    onProgress?: (percent: number) => void;
+  }
+): Promise<void> {
+  const trackId = generateFirestoreId();
+  const title = (params.title || params.audioFile.name).trim().slice(0, 120) || 'Bản nhạc mới';
+  const artist = (params.artist || '').trim().slice(0, 100);
+  const mimeType =
+    (params.audioFile.type || 'audio/mpeg').split(';')[0].trim().slice(0, 64) || 'audio/mpeg';
+
+  let coverMediaId: string | null = params.preUploadedCoverMediaId ?? null;
+  if (!coverMediaId && params.coverFile) {
+    const uploadedCover = await uploadImageAssetToFirestore({
+      file: params.coverFile,
+      originalName: params.coverFile.name,
+      ownerId: admin.id,
+      kind: 'music_cover',
+      visibility: 'public',
+      maxDimension: 600,
+    });
+    coverMediaId = uploadedCover.id;
+  }
+
+  let resolvedSortOrder =
+    typeof params.sortOrder === 'number' && params.sortOrder >= 0 ? Math.round(params.sortOrder) : -1;
+
+  if (params.isDefault || resolvedSortOrder < 0) {
+    if (params.isDefault) {
+      const defaultsSnap = await getDocs(
+        query(collection(db, 'siteMusicTracks'), where('isDefault', '==', true))
+      );
+      await Promise.all(
+        defaultsSnap.docs.map((d) =>
+          updateDoc(d.ref, { isDefault: false, updatedAt: serverTimestamp() }).catch(() => {})
+        )
+      );
+    }
+    if (resolvedSortOrder < 0) {
+      const existingTracks = await getDocs(collection(db, 'siteMusicTracks'));
+      resolvedSortOrder = existingTracks.size;
+    }
+  }
+
+  await writeChunkedAudioDocument({
+    collectionName: 'siteMusicTracks',
+    docId: trackId,
+    blob: params.audioFile,
+    onProgress: params.onProgress,
+    parentPayload: {
+      id: trackId,
+      title,
+      artist,
+      playlistId: params.playlistId || null,
+      coverMediaId,
+      mimeType,
+      durationSeconds: Math.max(0, Math.min(7200, Math.round(params.durationSeconds || 0))),
+      audioUrl: null,
+      isEnabled: true,
+      isDefault: Boolean(params.isDefault),
+      sortOrder: resolvedSortOrder,
+      uploadedBy: admin.id,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+  });
+
+  void createAuditLog(admin, 'upload_music', 'music', trackId, `Tải lên bài hát "${title}"`);
+}
+
+export async function adminUpdateMusicTrack(
+  admin: UserProfile,
+  trackId: string,
+  patch: Partial<
+    Pick<
+      SiteMusicTrack,
+      'title' | 'artist' | 'playlistId' | 'coverMediaId' | 'isEnabled' | 'isDefault' | 'sortOrder'
+    >
+  >
+): Promise<void> {
+  if (patch.isDefault === true) {
+    const existing = await getDocs(
+      query(collection(db, 'siteMusicTracks'), where('isDefault', '==', true))
+    );
+    await Promise.all(
+      existing.docs
+        .filter((d) => d.id !== trackId)
+        .map((d) => updateDoc(d.ref, { isDefault: false, updatedAt: serverTimestamp() }).catch(() => {}))
+    );
+  }
+
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof patch.title === 'string') payload.title = patch.title.trim().slice(0, 120) || 'Bản nhạc';
+  if (typeof patch.artist === 'string') payload.artist = patch.artist.trim().slice(0, 100);
+  if ('playlistId' in patch) payload.playlistId = patch.playlistId ?? null;
+  if ('coverMediaId' in patch) payload.coverMediaId = patch.coverMediaId ?? null;
+  if (typeof patch.isEnabled === 'boolean') payload.isEnabled = patch.isEnabled;
+  if (typeof patch.isDefault === 'boolean') payload.isDefault = patch.isDefault;
+  if (typeof patch.sortOrder === 'number') payload.sortOrder = Math.max(0, Math.round(patch.sortOrder));
+
+  await updateDoc(doc(db, 'siteMusicTracks', trackId), payload);
+  void createAuditLog(admin, 'update_music', 'music', trackId, 'Cập nhật thông tin bài hát');
+}
+
+export async function adminReorderMusicTracks(
+  admin: UserProfile,
+  tracks: SiteMusicTrack[],
+  indexA: number,
+  indexB: number
+): Promise<void> {
+  const arr = [...tracks];
+  const [moved] = arr.splice(indexA, 1);
+  arr.splice(indexB, 0, moved);
+  const batch = writeBatch(db);
+  arr.forEach((t, idx) => {
+    batch.update(doc(db, 'siteMusicTracks', t.id), {
+      sortOrder: idx,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await batch.commit();
+  void createAuditLog(admin, 'reorder_music', 'music', null, 'Cập nhật thứ tự danh sách phát');
+}
+
+export async function adminDeleteMusicTrack(
+  admin: UserProfile,
+  track: SiteMusicTrack
+): Promise<void> {
+  const coverRefCountPromise = track.coverMediaId
+    ? getDocs(
+        query(collection(db, 'siteMusicTracks'), where('coverMediaId', '==', track.coverMediaId), limit(2))
+      )
+        .then((snap) => snap.docs.some((d) => d.id !== track.id))
+        .catch(() => false)
+    : Promise.resolve(false);
+
+  const [, coverStillInUse] = await Promise.all([
+    deleteChunkedAudioDocument('siteMusicTracks', track.id, {
+      knownChunkCount: track.chunkCount,
+    }),
+    coverRefCountPromise,
+  ]);
+
+  if (track.coverMediaId && !coverStillInUse) {
+    await deleteDoc(doc(db, 'media', track.coverMediaId)).catch(() => {});
+  }
+  void createAuditLog(admin, 'delete_music', 'music', track.id, `Xóa bài hát "${track.title}"`);
+}
+
+export async function adminLoadAmbientTracks(): Promise<SiteAmbientTrack[]> {
+  const snap = await getDocs(collection(db, 'siteAmbientTracks'));
+  return snap.docs
+    .map((d) => mapAmbientTrackDoc(d.id, d.data() as Record<string, unknown>))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function adminUploadAmbientTrack(
+  admin: UserProfile,
+  params: {
+    audioFile: File;
+    sortOrder?: number;
+    title: string;
+    durationSeconds: number;
+    isDefault?: boolean;
+    onProgress?: (percent: number) => void;
+  }
+): Promise<void> {
+  const trackId = generateFirestoreId();
+  const title = (params.title || params.audioFile.name).trim().slice(0, 120) || 'Nhạc nền mới';
+  const mimeType =
+    (params.audioFile.type || 'audio/mpeg').split(';')[0].trim().slice(0, 64) || 'audio/mpeg';
+
+  let resolvedSortOrder =
+    typeof params.sortOrder === 'number' && params.sortOrder >= 0 ? Math.round(params.sortOrder) : -1;
+
+  if (params.isDefault || resolvedSortOrder < 0) {
+    if (params.isDefault) {
+      const defaultsSnap = await getDocs(
+        query(collection(db, 'siteAmbientTracks'), where('isDefault', '==', true))
+      );
+      await Promise.all(
+        defaultsSnap.docs.map((d) =>
+          updateDoc(d.ref, { isDefault: false, updatedAt: serverTimestamp() }).catch(() => {})
+        )
+      );
+    }
+    if (resolvedSortOrder < 0) {
+      const existingTracks = await getDocs(collection(db, 'siteAmbientTracks'));
+      resolvedSortOrder = existingTracks.size;
+    }
+  }
+
+  await writeChunkedAudioDocument({
+    collectionName: 'siteAmbientTracks',
+    docId: trackId,
+    blob: params.audioFile,
+    onProgress: params.onProgress,
+    parentPayload: {
+      id: trackId,
+      title,
+      mimeType,
+      durationSeconds: Math.max(0, Math.min(7200, Math.round(params.durationSeconds || 0))),
+      isEnabled: true,
+      isDefault: Boolean(params.isDefault),
+      sortOrder: resolvedSortOrder,
+      uploadedBy: admin.id,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+  });
+
+  void createAuditLog(admin, 'upload_ambient_music', 'ambient_music', trackId, `Tải lên nhạc nền "${title}"`);
+}
+
+export async function adminUpdateAmbientTrack(
+  admin: UserProfile,
+  trackId: string,
+  patch: Partial<Pick<SiteAmbientTrack, 'title' | 'isEnabled' | 'isDefault' | 'sortOrder'>>
+): Promise<void> {
+  if (patch.isDefault === true) {
+    const existing = await getDocs(
+      query(collection(db, 'siteAmbientTracks'), where('isDefault', '==', true))
+    );
+    await Promise.all(
+      existing.docs
+        .filter((d) => d.id !== trackId)
+        .map((d) => updateDoc(d.ref, { isDefault: false, updatedAt: serverTimestamp() }).catch(() => {}))
+    );
+  }
+
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof patch.title === 'string') payload.title = patch.title.trim().slice(0, 120) || 'Nhạc nền';
+  if (typeof patch.isEnabled === 'boolean') payload.isEnabled = patch.isEnabled;
+  if (typeof patch.isDefault === 'boolean') payload.isDefault = patch.isDefault;
+  if (typeof patch.sortOrder === 'number') payload.sortOrder = Math.max(0, Math.round(patch.sortOrder));
+
+  await updateDoc(doc(db, 'siteAmbientTracks', trackId), payload);
+  void createAuditLog(admin, 'update_ambient_music', 'ambient_music', trackId, 'Cập nhật thông tin nhạc nền');
+}
+
+export async function adminReorderAmbientTracks(
+  admin: UserProfile,
+  tracks: SiteAmbientTrack[],
+  indexA: number,
+  indexB: number
+): Promise<void> {
+  const arr = [...tracks];
+  const [moved] = arr.splice(indexA, 1);
+  arr.splice(indexB, 0, moved);
+  const batch = writeBatch(db);
+  arr.forEach((t, idx) => {
+    batch.update(doc(db, 'siteAmbientTracks', t.id), {
+      sortOrder: idx,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await batch.commit();
+  void createAuditLog(admin, 'reorder_ambient_music', 'ambient_music', null, 'Cập nhật thứ tự nhạc nền');
+}
+
+export async function adminDeleteAmbientTrack(
+  admin: UserProfile,
+  track: SiteAmbientTrack
+): Promise<void> {
+  await deleteChunkedAudioDocument('siteAmbientTracks', track.id, {
+    knownChunkCount: track.chunkCount,
+  });
+  void createAuditLog(admin, 'delete_ambient_music', 'ambient_music', track.id, `Xóa nhạc nền "${track.title}"`);
+}
+
+export async function adminSaveSiteSettings(
+  admin: UserProfile,
+  kind: 'appearance' | 'branding',
+  data: SiteAppearanceConfig | SiteBrandingConfig
+): Promise<void> {
+  await setDoc(doc(db, 'siteSettings', kind), {
+    kind,
+    data,
+    updatedBy: admin.id,
+    updatedAt: serverTimestamp(),
+  });
+  await createAuditLog(
+    admin,
+    kind === 'appearance' ? 'update_appearance' : 'update_branding',
+    'siteSettings',
+    kind,
+    kind === 'appearance' ? 'Cập nhật giao diện chung website' : 'Cập nhật thương hiệu website'
+  );
+}
+
+export async function adminResetAppearance(admin: UserProfile): Promise<void> {
+  await adminSaveSiteSettings(admin, 'appearance', { ...DEFAULT_APPEARANCE });
+}
+
+export async function adminFetchSystemLogs(): Promise<AdminLogRow[]> {
+  const logsSnap = await getDocs(query(collection(db, 'adminLogs'), limit(100)));
+  return logsSnap.docs
+    .map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        admin_name: typeof data.adminName === 'string' ? data.adminName : null,
+        action: String(data.action || ''),
+        detail: String(data.detail || ''),
+        created_at: toIsoString(data.createdAt),
+      };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+export async function adminExportSystemBackup(): Promise<Record<string, unknown>> {
+  const [settings, music, ambientTracks, users, publicPostsSnap] = await Promise.all([
+    fetchSiteSettingsOnce(),
+    adminLoadMusicLibrary(),
+    adminLoadAmbientTracks(),
+    fetchAdminUsers(),
+    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(300))),
+  ]);
+
+  return {
+    exportedAt: new Date().toISOString(),
+    appearance: settings.appearance,
+    branding: settings.branding,
+    playlists: music.playlists,
+    tracks: music.tracks,
+    ambientTracks,
+    users: users.map((u) => ({
+      id: u.id,
+      displayName: u.displayName,
+      role: u.role,
+      status: u.status,
+      createdAt: u.createdAt,
+    })),
+    publicPosts: publicPostsSnap.docs.map((d) => mapDiaryDoc(d.id, d.data() as Record<string, unknown>)),
+  };
+}
+
+export async function adminRestoreSiteSettings(
+  admin: UserProfile,
+  payload: {
+    appearance?: Partial<SiteAppearanceConfig>;
+    branding?: Partial<SiteBrandingConfig>;
+  }
+): Promise<void> {
+  if (payload.appearance) {
+    await adminSaveSiteSettings(admin, 'appearance', {
+      ...DEFAULT_APPEARANCE,
+      ...payload.appearance,
+    });
+  }
+  if (payload.branding) {
+    await adminSaveSiteSettings(admin, 'branding', {
+      ...DEFAULT_BRANDING,
+      ...payload.branding,
+    });
+  }
+}

@@ -1,0 +1,2747 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  LayoutDashboard,
+  Users,
+  FileText,
+  Music,
+  Palette,
+  Database,
+  Search,
+  Lock,
+  Unlock,
+  Shield,
+  Trash2,
+  Eye,
+  EyeOff,
+  ArrowUp,
+  ArrowDown,
+  Star,
+  Upload,
+  RotateCcw,
+  Download,
+  Check,
+  X,
+  Plus,
+  Image as ImageIcon,
+  ShieldCheck,
+  Edit3,
+  AudioLines,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import { useApp } from '../contexts/AppContext';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { formatDuration } from '../lib/api';
+import { uploadImageAssetToFirestore } from '../lib/firebaseMedia';
+import {
+  adminCreatePlaylist,
+  adminDeleteAmbientTrack,
+  adminDeleteMusicTrack,
+  adminDeletePlaylist,
+  adminDeletePublicComment,
+  adminDeletePublicPost,
+  adminDeleteUserAccountData,
+  adminExportSystemBackup,
+  adminFetchSystemLogs,
+  adminLoadAmbientTracks,
+  adminLoadMusicLibrary,
+  adminReorderAmbientTracks,
+  adminReorderMusicTracks,
+  adminResetAppearance,
+  adminResolveReport,
+  adminRestoreSiteSettings,
+  adminSaveSiteSettings,
+  adminSetUserRole,
+  adminSetUserStatus,
+  adminToggleFeaturePost,
+  adminToggleHidePost,
+  adminUpdateAmbientTrack,
+  adminUpdateMusicTrack,
+  adminUploadAmbientTrack,
+  adminUploadMusicTrack,
+  fetchAdminModerationData,
+  fetchAdminOverview,
+  fetchAdminUsers,
+  fetchMyDiaryEntry,
+  saveDiaryEntry,
+  type AdminCommentRow,
+  type AdminLogRow,
+  type AdminOverviewStats,
+  type AdminPlaylistRow,
+  type AdminPostRow,
+  type AdminReportRow,
+  type AdminUserRow,
+} from '../lib/firebaseService';
+import {
+  DEFAULT_BRANDING,
+  FONT_OPTIONS,
+  THEME_PRESETS,
+  type DiaryEntry,
+  type SiteAmbientTrack,
+  type SiteAppearanceConfig,
+  type SiteBrandingConfig,
+  type SiteMusicTrack,
+  type ThemePresetId,
+} from '../shared/moods';
+import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
+import { RefreshButton } from '../components/RefreshButton';
+
+type AdminTab = 'overview' | 'users' | 'moderation' | 'music' | 'appearance' | 'system';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function detectAudioDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    let settled = false;
+    const finish = (dur: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(dur);
+    };
+    const timer = window.setTimeout(() => finish(0), 1500);
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      const dur = Number.isFinite(audio.duration) ? Math.round(audio.duration) : 0;
+      finish(dur);
+    };
+    audio.onerror = () => finish(0);
+    audio.src = url;
+  });
+}
+
+export function AdminDashboardPage() {
+  const {
+    user,
+    navigate,
+    appearance,
+    branding,
+    refreshSiteConfig,
+    refreshSiteMusic,
+    refreshAmbientMusic,
+    communityVersion,
+    musicVersion,
+    profileVersion,
+    showToast,
+    confirmAction,
+  } = useApp();
+
+  const [tab, setTab] = useState<AdminTab>('overview');
+
+  // Overview
+  const [stats, setStats] = useState<AdminOverviewStats | null>(null);
+  const [recentLogs, setRecentLogs] = useState<AdminLogRow[]>([]);
+  const [logsExpanded, setLogsExpanded] = useState(false);
+
+  // Users
+  const [userSearch, setUserSearch] = useState('');
+  const [usersList, setUsersList] = useState<AdminUserRow[]>([]);
+
+  // Moderation
+  const [postSearch, setPostSearch] = useState('');
+  const [postVisFilter, setPostVisFilter] = useState('');
+  const [postsList, setPostsList] = useState<AdminPostRow[]>([]);
+  const [commentsList, setCommentsList] = useState<AdminCommentRow[]>([]);
+  const [reportsList, setReportsList] = useState<AdminReportRow[]>([]);
+  const [editingPost, setEditingPost] = useState<AdminPostRow | null>(null);
+  const [editingFullEntry, setEditingFullEntry] = useState<DiaryEntry | null>(null);
+  const [editPostTitle, setEditPostTitle] = useState('');
+  const [editPostContent, setEditPostContent] = useState('');
+  const [editPostVis, setEditPostVis] = useState<'public' | 'private' | 'draft'>('public');
+  const [savingPostEdit, setSavingPostEdit] = useState(false);
+
+  useBodyScrollLock(Boolean(editingPost));
+
+  useEffect(() => {
+    if (!editingPost) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingPostEdit) {
+        setEditingPost(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingPost, savingPostEdit]);
+
+  // Music
+  const [playlists, setPlaylists] = useState<AdminPlaylistRow[]>([]);
+  const [musicTracks, setMusicTracks] = useState<SiteMusicTrack[]>([]);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [trackTitle, setTrackTitle] = useState('');
+  const [trackArtist, setTrackArtist] = useState('');
+  const [trackPlaylistId, setTrackPlaylistId] = useState('');
+  const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null);
+  const [uploadingMusic, setUploadingMusic] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    fileName: string;
+    index: number;
+    total: number;
+    percent: number;
+  } | null>(null);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editTrackTitle, setEditTrackTitle] = useState('');
+  const [editTrackArtist, setEditTrackArtist] = useState('');
+
+  // Independent Ambient Background Music (Nhạc nền)
+  const [ambientTracksList, setAmbientTracksList] = useState<SiteAmbientTrack[]>([]);
+  const [ambientTitle, setAmbientTitle] = useState('');
+  const [uploadingAmbient, setUploadingAmbient] = useState(false);
+  const [ambientUploadProgress, setAmbientUploadProgress] = useState<{
+    fileName: string;
+    index: number;
+    total: number;
+    percent: number;
+  } | null>(null);
+  const [editingAmbientId, setEditingAmbientId] = useState<string | null>(null);
+  const [editAmbientTitle, setEditAmbientTitle] = useState('');
+
+  // Appearance & Branding Drafts
+  const [draftApp, setDraftApp] = useState<SiteAppearanceConfig>(appearance);
+  const [draftBrand, setDraftBrand] = useState<SiteBrandingConfig>(branding);
+  const [savingApp, setSavingApp] = useState(false);
+  const [savingBrand, setSavingBrand] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState<'home_bg' | 'community_bg' | 'logo' | null>(
+    null
+  );
+
+  // System logs & backup
+  const [allLogs, setAllLogs] = useState<AdminLogRow[]>([]);
+
+  const musicFileRef = useRef<HTMLInputElement | null>(null);
+  const ambientFileRef = useRef<HTMLInputElement | null>(null);
+  const coverFileRef = useRef<HTMLInputElement | null>(null);
+  const homeBgFileRef = useRef<HTMLInputElement | null>(null);
+  const commBgFileRef = useRef<HTMLInputElement | null>(null);
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
+  const restoreFileRef = useRef<HTMLInputElement | null>(null);
+
+  const draftAppDirtyRef = useRef(false);
+  const draftBrandDirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!draftAppDirtyRef.current) {
+      setDraftApp(appearance);
+    }
+    if (!draftBrandDirtyRef.current) {
+      setDraftBrand(branding);
+    }
+  }, [appearance, branding]);
+
+  const updateDraftApp = useCallback(
+    (updater: SiteAppearanceConfig | ((prev: SiteAppearanceConfig) => SiteAppearanceConfig)) => {
+      draftAppDirtyRef.current = true;
+      setDraftApp(updater);
+    },
+    []
+  );
+
+  const loadOverview = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      if (!user?.id) return;
+      try {
+        const res = await fetchAdminOverview(user.id);
+        setStats(res.stats);
+        setRecentLogs(res.recentLogs);
+      } catch (err) {
+        if (options?.throwOnError) throw err;
+        showToast(err instanceof Error ? err.message : 'Không thể tải thống kê.', 'error');
+      }
+    },
+    [showToast, user?.id]
+  );
+
+  const loadUsers = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      try {
+        const users = await fetchAdminUsers(userSearch);
+        setUsersList(users);
+      } catch (err) {
+        if (options?.throwOnError) throw err;
+      }
+    },
+    [userSearch]
+  );
+
+  const loadModeration = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      if (!user?.id) return;
+      try {
+        const res = await fetchAdminModerationData(user.id, {
+          search: postSearch,
+        });
+        let filteredPosts = res.posts;
+        if (postVisFilter === 'visible') {
+          filteredPosts = filteredPosts.filter(
+            (p) => p.visibility === 'public' && !p.hiddenByAdmin
+          );
+        } else if (postVisFilter === 'hidden') {
+          filteredPosts = filteredPosts.filter((p) => Boolean(p.hiddenByAdmin));
+        } else if (postVisFilter === 'private') {
+          filteredPosts = filteredPosts.filter((p) => p.visibility !== 'public');
+        }
+        setPostsList(filteredPosts);
+        setCommentsList(res.comments);
+        setReportsList(res.reports);
+      } catch (err) {
+        if (options?.throwOnError) throw err;
+      }
+    },
+    [postSearch, postVisFilter, user?.id]
+  );
+
+  const loadMusic = useCallback(async (options?: { throwOnError?: boolean }) => {
+    try {
+      const [res, ambientRes] = await Promise.all([
+        adminLoadMusicLibrary(),
+        adminLoadAmbientTracks(),
+      ]);
+      setPlaylists(res.playlists);
+      setMusicTracks(res.tracks);
+      setAmbientTracksList(ambientRes);
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+    }
+  }, []);
+
+  const loadLogs = useCallback(async (options?: { throwOnError?: boolean }) => {
+    try {
+      const logs = await adminFetchSystemLogs();
+      setAllLogs(logs);
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+    }
+  }, []);
+
+  const handleRefreshAdmin = useCallback(async () => {
+    const tasks: Promise<unknown>[] = [
+      refreshSiteConfig({ throwOnError: true }),
+      refreshSiteMusic({ throwOnError: true }),
+      refreshAmbientMusic({ throwOnError: true }),
+    ];
+    if (tab === 'overview') tasks.push(loadOverview({ throwOnError: true }));
+    if (tab === 'users') tasks.push(loadUsers({ throwOnError: true }));
+    if (tab === 'moderation') tasks.push(loadModeration({ throwOnError: true }));
+    if (tab === 'music') tasks.push(loadMusic({ throwOnError: true }));
+    if (tab === 'system') tasks.push(loadLogs({ throwOnError: true }));
+    await Promise.all(tasks);
+  }, [
+    loadLogs,
+    loadModeration,
+    loadMusic,
+    loadOverview,
+    loadUsers,
+    refreshAmbientMusic,
+    refreshSiteConfig,
+    refreshSiteMusic,
+    tab,
+  ]);
+
+  useEffect(() => {
+    if (tab === 'overview') loadOverview();
+    if (tab === 'users') loadUsers();
+    if (tab === 'moderation') loadModeration();
+    if (tab === 'music') loadMusic();
+    if (tab === 'system') loadLogs();
+  }, [tab, loadOverview, loadUsers, loadModeration, loadMusic, loadLogs]);
+
+  useEffect(() => {
+    if (communityVersion === 0 && musicVersion === 0 && profileVersion === 0) return;
+    if (tab === 'overview') loadOverview();
+    if (tab === 'users') loadUsers();
+    if (tab === 'moderation') loadModeration();
+    if (tab === 'music') loadMusic();
+  }, [communityVersion, musicVersion, profileVersion, tab, loadOverview, loadUsers, loadModeration, loadMusic]);
+
+  useEffect(() => {
+    if (!user) return;
+    setUsersList((prev) =>
+      prev.map((u) =>
+        u.id === user.id ? { ...u, avatarId: user.avatarId, displayName: user.displayName } : u
+      )
+    );
+  }, [user?.id, user?.avatarId, user?.displayName]);
+
+  if (!user || user.role !== 'admin') {
+    return (
+      <div className="max-w-xl mx-auto site-paper-sheet rounded-2xl border p-8 text-center">
+        <p className="font-serif-display text-xl font-semibold">Quyền truy cập hạn chế</p>
+        <p className="mt-2 text-sm text-[#666666]">
+          Trang này chỉ dành cho Quản trị viên của hệ thống.
+        </p>
+      </div>
+    );
+  }
+
+  // User Actions
+  const handleToggleLockUser = async (target: AdminUserRow) => {
+    const nextStatus = target.status === 'locked' ? 'active' : 'locked';
+    try {
+      await adminSetUserStatus(user, target.id, nextStatus);
+      showToast(
+        nextStatus === 'locked'
+          ? `Đã tạm khóa tài khoản ${target.displayName}.`
+          : `Đã mở khóa tài khoản ${target.displayName}.`,
+        'info'
+      );
+      await loadUsers();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái.', 'error');
+    }
+  };
+
+  const handleToggleRoleUser = async (target: AdminUserRow) => {
+    const nextRole = target.role === 'admin' ? 'member' : 'admin';
+    confirmAction({
+      title: nextRole === 'admin' ? 'Cấp quyền Quản trị viên?' : 'Hạ về Thành viên thường?',
+      description: `Bạn muốn đổi quyền của ${target.displayName} (${target.email}) thành ${
+        nextRole === 'admin' ? 'Quản trị viên' : 'Thành viên'
+      }?`,
+      confirmLabel: 'Xác nhận đổi quyền',
+      onConfirm: async () => {
+        await adminSetUserRole(user, target.id, nextRole);
+        showToast('Đã cập nhật vai trò tài khoản.', 'success');
+        await loadUsers();
+      },
+    });
+  };
+
+  const handleDeleteUser = (target: AdminUserRow) => {
+    confirmAction({
+      title: `Xóa hồ sơ tài khoản ${target.displayName}?`,
+      description: 'Hồ sơ và các bài viết công khai của tài khoản này sẽ bị xóa khỏi hệ thống.',
+      confirmLabel: 'Xóa hồ sơ',
+      dangerous: true,
+      onConfirm: async () => {
+        await adminDeleteUserAccountData(user, target);
+        showToast('Đã xóa hồ sơ tài khoản.', 'info');
+        await loadUsers();
+      },
+    });
+  };
+
+  // Moderation Actions
+  const openEditPostModal = async (post: AdminPostRow) => {
+    setEditingPost(post);
+    setEditingFullEntry(null);
+    setEditPostTitle(post.title);
+    setEditPostContent(post.content);
+    setEditPostVis(post.visibility);
+    try {
+      const full = await fetchMyDiaryEntry(post.id);
+      setEditingFullEntry(full);
+    } catch {
+      // Fallback to basic row metadata
+    }
+  };
+
+  const handleSavePostEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPost) return;
+    setSavingPostEdit(true);
+    try {
+      await saveDiaryEntry(user, {
+        id: editingPost.id,
+        title: editPostTitle.trim(),
+        content: editPostContent.trim(),
+        entryDate: editingFullEntry?.entryDate || editingPost.entryDate,
+        moods: editingFullEntry?.moods || [],
+        tags: editingFullEntry?.tags || [],
+        images: editingFullEntry?.images || [],
+        visibility: editPostVis,
+        isFavorite: editingFullEntry?.isFavorite ?? false,
+      });
+      setEditingPost(null);
+      setEditingFullEntry(null);
+      await loadModeration();
+      showToast('Đã cập nhật bài viết.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể sửa bài viết.', 'error');
+    } finally {
+      setSavingPostEdit(false);
+    }
+  };
+
+  const handleToggleHidePost = async (post: AdminPostRow) => {
+    try {
+      await adminToggleHidePost(user, post);
+      const nextHidden = !post.hiddenByAdmin;
+      setPostsList((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, hiddenByAdmin: nextHidden } : p))
+      );
+      showToast(nextHidden ? 'Đã ẩn bài viết khỏi Cộng đồng.' : 'Đã hiện lại bài viết.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Lỗi cập nhật bài viết.', 'error');
+    }
+  };
+
+  const handleToggleFeaturePost = async (post: AdminPostRow) => {
+    try {
+      await adminToggleFeaturePost(user, post);
+      const nextFeatured = !post.isFeatured;
+      setPostsList((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, isFeatured: nextFeatured } : p))
+      );
+      showToast(
+        nextFeatured ? 'Đã ghim bài viết lên mục Nổi bật.' : 'Đã bỏ ghim Nổi bật.',
+        'info'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Lỗi cập nhật nổi bật.', 'error');
+    }
+  };
+
+  const handleDeletePost = (post: AdminPostRow) => {
+    confirmAction({
+      title: 'Xóa bài viết này?',
+      description: `Bài "${post.title || '(Không tiêu đề)'}" của ${post.authorName} sẽ bị xóa vĩnh viễn trên mọi tài khoản.`,
+      confirmLabel: 'Xóa bài viết',
+      dangerous: true,
+      onConfirm: async () => {
+        await adminDeletePublicPost(user, post);
+        setPostsList((prev) => prev.filter((p) => p.id !== post.id));
+        showToast('Đã xóa bài viết.', 'info');
+      },
+    });
+  };
+
+  const handleDeleteComment = async (comment: AdminCommentRow) => {
+    try {
+      await adminDeletePublicComment(user, comment);
+      setCommentsList((prev) => prev.filter((c) => c.id !== comment.id));
+      showToast('Đã xóa bình luận.', 'info');
+    } catch {
+      showToast('Không thể xóa bình luận.', 'error');
+    }
+  };
+
+  const handleReportStatus = async (id: string, status: 'resolved' | 'dismissed') => {
+    try {
+      await adminResolveReport(user, id, status);
+      setReportsList((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      showToast('Đã xử lý báo cáo.', 'success');
+    } catch {
+      showToast('Không thể cập nhật báo cáo.', 'error');
+    }
+  };
+
+  // Music Actions
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPlaylistName.trim()) return;
+    try {
+      await adminCreatePlaylist(user, newPlaylistName.trim(), '');
+      setNewPlaylistName('');
+      await Promise.all([loadMusic(), refreshSiteMusic()]);
+      showToast('Đã tạo playlist mới.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tạo playlist.', 'error');
+    }
+  };
+
+  const handleDeletePlaylist = async (pl: AdminPlaylistRow) => {
+    try {
+      await adminDeletePlaylist(user, pl);
+      await Promise.all([loadMusic(), refreshSiteMusic()]);
+      showToast('Đã xóa playlist.', 'info');
+    } catch {
+      showToast('Không thể xóa playlist.', 'error');
+    }
+  };
+
+  const handleSelectCoverFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      showToast('Ảnh bìa chỉ hỗ trợ JPG, PNG hoặc WEBP.', 'error');
+      return;
+    }
+    setPendingCoverFile(file);
+    showToast(`Đã chọn ảnh bìa: ${file.name}`, 'info');
+  };
+
+  const handleUploadMusicFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploadingMusic(true);
+    try {
+      const pickedFiles = Array.from(files);
+      for (const file of pickedFiles) {
+        if (file.size > 24 * 1024 * 1024) {
+          throw new Error(`Tệp "${file.name}" vượt quá giới hạn 24MB.`);
+        }
+      }
+
+      let sharedCoverMediaId: string | null = null;
+      if (pendingCoverFile) {
+        setUploadProgress({
+          fileName: 'Đang nén và tải ảnh bìa...',
+          index: 1,
+          total: pickedFiles.length,
+          percent: 5,
+        });
+        const uploadedCover = await uploadImageAssetToFirestore({
+          file: pendingCoverFile,
+          originalName: pendingCoverFile.name,
+          ownerId: user.id,
+          kind: 'music_cover',
+          visibility: 'public',
+          maxDimension: 600,
+        });
+        sharedCoverMediaId = uploadedCover.id;
+      }
+
+      const baseSortOrder = musicTracks.length;
+      for (let i = 0; i < pickedFiles.length; i++) {
+        const file = pickedFiles[i];
+        setUploadProgress({
+          fileName: file.name,
+          index: i + 1,
+          total: pickedFiles.length,
+          percent: 5,
+        });
+        const dur = await detectAudioDuration(file);
+        await adminUploadMusicTrack(user, {
+          audioFile: file,
+          preUploadedCoverMediaId: sharedCoverMediaId,
+          sortOrder: baseSortOrder + i,
+          title:
+            pickedFiles.length === 1 && trackTitle.trim()
+              ? trackTitle.trim()
+              : file.name.replace(/\.[^/.]+$/, ''),
+          artist: trackArtist.trim() || 'Góc Riêng',
+          playlistId: trackPlaylistId || null,
+          durationSeconds: dur,
+          isDefault: false,
+          onProgress: (percent) => {
+            setUploadProgress({
+              fileName: file.name,
+              index: i + 1,
+              total: pickedFiles.length,
+              percent,
+            });
+          },
+        });
+      }
+
+      setTrackTitle('');
+      setTrackArtist('');
+      setPendingCoverFile(null);
+      if (coverFileRef.current) coverFileRef.current.value = '';
+      await loadMusic();
+      void refreshSiteMusic();
+      showToast('Đã thêm nhạc vào thư viện chung của website.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải nhạc lên.', 'error');
+    } finally {
+      setUploadingMusic(false);
+      setUploadProgress(null);
+      if (musicFileRef.current) musicFileRef.current.value = '';
+    }
+  };
+
+  const handleUpdateTrack = async (
+    trackId: string,
+    patch: Partial<
+      Pick<
+        SiteMusicTrack,
+        'title' | 'artist' | 'playlistId' | 'coverMediaId' | 'isEnabled' | 'isDefault' | 'sortOrder'
+      >
+    >
+  ) => {
+    try {
+      await adminUpdateMusicTrack(user, trackId, patch);
+      await loadMusic();
+      void refreshSiteMusic();
+      setEditingTrackId(null);
+    } catch {
+      showToast('Không thể cập nhật bài hát.', 'error');
+    }
+  };
+
+  const handleMoveTrack = async (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= musicTracks.length) return;
+    const prevTracks = musicTracks;
+    const copy = [...musicTracks];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    setMusicTracks(copy);
+    try {
+      await adminReorderMusicTracks(user, prevTracks, idx, nextIdx);
+      void refreshSiteMusic();
+    } catch {
+      await loadMusic();
+    }
+  };
+
+  const handleDeleteTrack = (track: SiteMusicTrack) => {
+    confirmAction({
+      title: `Xóa bản nhạc "${track.title}"?`,
+      description: 'Bài hát sẽ bị gỡ khỏi trình phát nhạc chung của toàn website.',
+      confirmLabel: 'Xóa bài hát',
+      dangerous: true,
+      onConfirm: async () => {
+        await adminDeleteMusicTrack(user, track);
+        setMusicTracks((prev) => prev.filter((t) => t.id !== track.id));
+        void refreshSiteMusic();
+        showToast('Đã xóa bài hát.', 'info');
+      },
+    });
+  };
+
+  // Independent Background Music (Nhạc nền) Actions
+  const handleUploadAmbientFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploadingAmbient(true);
+    try {
+      const pickedFiles = Array.from(files);
+      for (const file of pickedFiles) {
+        if (file.size > 24 * 1024 * 1024) {
+          throw new Error(`Tệp "${file.name}" vượt quá giới hạn 24MB.`);
+        }
+      }
+
+      const baseSortOrder = ambientTracksList.length;
+      for (let i = 0; i < pickedFiles.length; i++) {
+        const file = pickedFiles[i];
+        setAmbientUploadProgress({
+          fileName: file.name,
+          index: i + 1,
+          total: pickedFiles.length,
+          percent: 5,
+        });
+        const dur = await detectAudioDuration(file);
+        await adminUploadAmbientTrack(user, {
+          audioFile: file,
+          sortOrder: baseSortOrder + i,
+          title:
+            pickedFiles.length === 1 && ambientTitle.trim()
+              ? ambientTitle.trim()
+              : file.name.replace(/\.[^/.]+$/, ''),
+          durationSeconds: dur,
+          isDefault: ambientTracksList.length === 0 && i === 0,
+          onProgress: (percent) => {
+            setAmbientUploadProgress({
+              fileName: file.name,
+              index: i + 1,
+              total: pickedFiles.length,
+              percent,
+            });
+          },
+        });
+      }
+
+      setAmbientTitle('');
+      await loadMusic();
+      void refreshAmbientMusic();
+      showToast('Đã tải lên nhạc nền riêng cho website.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải nhạc nền lên.', 'error');
+    } finally {
+      setUploadingAmbient(false);
+      setAmbientUploadProgress(null);
+      if (ambientFileRef.current) ambientFileRef.current.value = '';
+    }
+  };
+
+  const handleUpdateAmbient = async (
+    trackId: string,
+    patch: Partial<Pick<SiteAmbientTrack, 'title' | 'isEnabled' | 'isDefault' | 'sortOrder'>>
+  ) => {
+    try {
+      await adminUpdateAmbientTrack(user, trackId, patch);
+      await loadMusic();
+      void refreshAmbientMusic();
+      setEditingAmbientId(null);
+    } catch {
+      showToast('Không thể cập nhật nhạc nền.', 'error');
+    }
+  };
+
+  const handleMoveAmbient = async (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= ambientTracksList.length) return;
+    const prevTracks = ambientTracksList;
+    const copy = [...ambientTracksList];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    setAmbientTracksList(copy);
+    try {
+      await adminReorderAmbientTracks(user, prevTracks, idx, nextIdx);
+      void refreshAmbientMusic();
+    } catch {
+      await loadMusic();
+    }
+  };
+
+  const handleDeleteAmbient = (track: SiteAmbientTrack) => {
+    confirmAction({
+      title: `Xóa nhạc nền "${track.title}"?`,
+      description: 'Bản nhạc nền này sẽ bị gỡ khỏi khung nhạc nền riêng của website.',
+      confirmLabel: 'Xóa nhạc nền',
+      dangerous: true,
+      onConfirm: async () => {
+        await adminDeleteAmbientTrack(user, track);
+        setAmbientTracksList((prev) => prev.filter((t) => t.id !== track.id));
+        void refreshAmbientMusic();
+        showToast('Đã xóa bản nhạc nền.', 'info');
+      },
+    });
+  };
+
+  // Appearance & Branding Actions
+  const handleSelectPreset = (presetId: ThemePresetId) => {
+    const p = THEME_PRESETS[presetId];
+    updateDraftApp((prev) => ({
+      ...prev,
+      preset: presetId,
+      primaryColor: p.primaryColor,
+      bgColor: p.bgColor,
+      textColor: p.textColor,
+      buttonColor: p.buttonColor,
+      cardColor: p.cardColor,
+      borderColor: p.borderColor,
+    }));
+  };
+
+  const handleUploadAsset = async (
+    file: File | undefined,
+    target: 'home_bg' | 'community_bg' | 'logo'
+  ) => {
+    if (!file) return;
+    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowedMimes.includes(file.type)) {
+      showToast('Chỉ hỗ trợ ảnh định dạng JPG, PNG, WEBP hoặc GIF.', 'error');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      showToast('Dung lượng ảnh tối đa là 12MB.', 'error');
+      return;
+    }
+
+    setUploadingAsset(target);
+    try {
+      const uploaded = await uploadImageAssetToFirestore({
+        file,
+        originalName: file.name,
+        ownerId: user.id,
+        kind: target === 'logo' ? 'site_logo' : 'site_bg',
+        visibility: 'public',
+      });
+      if (target === 'logo') {
+        draftBrandDirtyRef.current = true;
+        setDraftBrand((prev) => ({ ...prev, logoMediaId: uploaded.id }));
+        showToast('Đã tải logo lên. Nhấn "Lưu thông tin thương hiệu" để áp dụng.', 'info');
+      } else {
+        const nextApp: SiteAppearanceConfig =
+          target === 'home_bg'
+            ? { ...draftApp, homeBgType: 'image', homeBgMediaId: uploaded.id }
+            : { ...draftApp, communityBgType: 'image', communityBgMediaId: uploaded.id };
+        draftAppDirtyRef.current = false;
+        setDraftApp(nextApp);
+        await adminSaveSiteSettings(user, 'appearance', nextApp);
+        await refreshSiteConfig();
+        showToast('Đã tải và áp dụng hình nền website.', 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải ảnh.', 'error');
+    } finally {
+      setUploadingAsset(null);
+    }
+  };
+
+  const handleRemoveBgImage = async (target: 'home_bg' | 'community_bg') => {
+    setSavingApp(true);
+    try {
+      const nextApp: SiteAppearanceConfig =
+        target === 'home_bg'
+          ? { ...draftApp, homeBgMediaId: null, homeBgType: 'default' }
+          : { ...draftApp, communityBgMediaId: null, communityBgType: 'default' };
+      draftAppDirtyRef.current = false;
+      setDraftApp(nextApp);
+      await adminSaveSiteSettings(user, 'appearance', nextApp);
+      await refreshSiteConfig();
+      showToast('Đã gỡ hình nền tùy chỉnh.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể gỡ hình nền.', 'error');
+    } finally {
+      setSavingApp(false);
+    }
+  };
+
+  const handleSaveAppearance = async () => {
+    setSavingApp(true);
+    try {
+      await adminSaveSiteSettings(user, 'appearance', draftApp);
+      draftAppDirtyRef.current = false;
+      await refreshSiteConfig();
+      showToast('Đã lưu giao diện và màu sắc website.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể lưu giao diện.', 'error');
+    } finally {
+      setSavingApp(false);
+    }
+  };
+
+  const handleResetAppearance = async () => {
+    try {
+      await adminResetAppearance(user);
+      draftAppDirtyRef.current = false;
+      await refreshSiteConfig();
+      showToast('Đã khôi phục giao diện mặc định.', 'info');
+    } catch {
+      showToast('Không thể đặt lại giao diện.', 'error');
+    }
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBrand(true);
+    try {
+      await adminSaveSiteSettings(user, 'branding', draftBrand);
+      draftBrandDirtyRef.current = false;
+      await refreshSiteConfig();
+      showToast('Đã cập nhật thông tin thương hiệu website.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể lưu thương hiệu.', 'error');
+    } finally {
+      setSavingBrand(false);
+    }
+  };
+
+  const handleDownloadSystemBackup = async () => {
+    try {
+      const data = await adminExportSystemBackup();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `goc-rieng-system-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Đã tải xuống bản sao lưu toàn hệ thống.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Lỗi tải sao lưu.', 'error');
+    }
+  };
+
+  const handleRestoreSettingsBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as {
+        appearance?: Partial<SiteAppearanceConfig>;
+        branding?: Partial<SiteBrandingConfig>;
+        settings?: { key?: string; value?: unknown }[];
+      };
+
+      let appPatch = parsed.appearance;
+      let brandPatch = parsed.branding;
+
+      if (!appPatch && !brandPatch && Array.isArray(parsed.settings)) {
+        for (const item of parsed.settings) {
+          if (item.key === 'appearance' && item.value && typeof item.value === 'object') {
+            appPatch = item.value as Partial<SiteAppearanceConfig>;
+          }
+          if (item.key === 'branding' && item.value && typeof item.value === 'object') {
+            brandPatch = item.value as Partial<SiteBrandingConfig>;
+          }
+        }
+      }
+
+      if (!appPatch && !brandPatch) {
+        throw new Error('Không tìm thấy cấu hình giao diện/thương hiệu hợp lệ trong tệp.');
+      }
+
+      await adminRestoreSiteSettings(user, {
+        appearance: appPatch,
+        branding: brandPatch,
+      });
+      await refreshSiteConfig();
+      showToast('Đã khôi phục cấu hình giao diện & thương hiệu thành công.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Tệp sao lưu cấu hình không hợp lệ.',
+        'error'
+      );
+    } finally {
+      if (restoreFileRef.current) restoreFileRef.current.value = '';
+    }
+  };
+
+  const tabs: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
+    { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
+    { id: 'users', label: 'Tài khoản', icon: Users },
+    { id: 'moderation', label: 'Nội dung & Báo cáo', icon: FileText },
+    { id: 'music', label: 'Nhạc & Nhạc nền', icon: Music },
+    { id: 'appearance', label: 'Giao diện & Thương hiệu', icon: Palette },
+    { id: 'system', label: 'Nhật ký & Sao lưu', icon: Database },
+  ];
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-serif-display text-3xl sm:text-4xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+            Bảng điều khiển Quản trị viên
+          </h1>
+          <p className="mt-2 text-sm sm:text-base text-[#52605A] dark:text-[#9EB0A8]">
+            Quản lý thành viên, kiểm duyệt cộng đồng, thư viện nhạc nền và tùy biến giao diện website.
+          </p>
+        </div>
+        <RefreshButton
+          onRefresh={handleRefreshAdmin}
+          ariaLabel="Làm mới dữ liệu quản trị"
+        />
+      </div>
+
+      {/* Hairline Underline Sub-navigation Tabs */}
+      <div className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar border-b site-hairline -mx-1 px-1">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`relative pb-3 min-h-[42px] text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                  : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+              }`}
+            >
+              <Icon className={`w-4 h-4 ${active ? 'text-[#1B7A5E] dark:text-[#34B88E]' : ''}`} />
+              <span>{t.label}</span>
+              {active && (
+                <motion.span
+                  layoutId="admin-tab-underline"
+                  transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
+                  className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#1B7A5E] dark:bg-[#34B88E]"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: OVERVIEW */}
+      {tab === 'overview' && stats && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#DCE4DF] dark:bg-[#2B3632] rounded-2xl border site-hairline overflow-hidden shadow-xs">
+            {[
+              { label: 'Tổng người dùng', val: stats.totalUsers, sub: `+${stats.newUsers7d} tuần này` },
+              {
+                label: 'Bài viết công khai',
+                val: stats.publicPosts,
+                sub: `${stats.privatePosts} riêng tư · ${stats.draftPosts} nháp`,
+              },
+              {
+                label: 'Tương tác & Báo cáo',
+                val: stats.totalLikes + stats.totalComments,
+                sub: `${stats.pendingReports} báo cáo chờ xử lý`,
+              },
+              {
+                label: 'Nhạc chung & Dung lượng',
+                val: `${stats.totalMusicTracks} bài`,
+                sub: formatBytes(stats.storageBytes),
+              },
+            ].map((kpi) => (
+              <div key={kpi.label} className="bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-6">
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">{kpi.label}</p>
+                <p className="mt-2 font-serif-display text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0] font-mono-nums">
+                  {kpi.val}
+                </p>
+                <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">{kpi.sub}</p>
+              </div>
+            ))}
+          </div>
+
+          <section className="site-paper-sheet rounded-2xl border p-4 sm:p-5">
+            <button
+              type="button"
+              onClick={() => setLogsExpanded((prev) => !prev)}
+              aria-expanded={logsExpanded}
+              className="flex w-full items-center justify-between gap-3 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E7A5D]/40"
+            >
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                <h2 className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  Hoạt động quản trị gần đây
+                </h2>
+                <span className="text-xs font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+                  {recentLogs.length === 0 ? 'Chưa có nhật ký' : `${recentLogs.length} mục`}
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-[#1E7A5D] dark:text-[#6EE7B7]">
+                {logsExpanded ? 'Thu gọn' : 'Mở rộng'}
+                {logsExpanded ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            <AnimatePresence initial={false}>
+              {logsExpanded && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  className="mt-3 pt-3 border-t border-[#DCE4DF] dark:border-[#2B3632]"
+                >
+                  {recentLogs.length === 0 ? (
+                    <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                      Chưa có nhật ký hoạt động nào.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                      {recentLogs.slice(0, 8).map((log) => (
+                        <li key={log.id} className="py-1.5 flex items-center justify-between gap-3 text-xs">
+                          <span className="text-[#18221E] dark:text-[#EEF3F0] truncate">
+                            <strong>{log.admin_name || 'Admin'}</strong>: {log.detail}
+                          </span>
+                          <span className="font-mono-nums text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] shrink-0">
+                            {new Date(log.created_at).toLocaleString('vi-VN')}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: USERS */}
+      {tab === 'users' && (
+        <section className="site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="font-serif-display text-xl font-semibold">
+              Danh sách thành viên ({usersList.length})
+            </h2>
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && loadUsers()}
+                placeholder="Tìm tên hoặc email..."
+                className="w-full pl-9 pr-3 py-2 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Mobile Card List */}
+          <div className="md:hidden divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+            {usersList.map((u) => (
+              <div key={u.id} className="py-3.5 first:pt-1 last:pb-1 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <UserAvatar
+                      avatarId={u.avatarId}
+                      name={u.displayName}
+                      sizeClass="w-10 h-10"
+                      thumb
+                    />
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => navigate('profile', { profileUserId: u.id })}
+                        className="text-sm font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:underline block truncate text-left"
+                      >
+                        {u.displayName}
+                      </button>
+                      <span className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] truncate block">
+                        {u.email}
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium shrink-0 ${
+                      u.status === 'locked'
+                        ? 'text-[#D14343] dark:text-[#F07167]'
+                        : 'text-[#1B7A5E] dark:text-[#34B88E]'
+                    }`}
+                  >
+                    {u.status === 'locked' ? 'Đã khóa' : 'Hoạt động'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                  <span>
+                    {u.role === 'admin' ? 'Quản trị viên' : 'Thành viên'} ·{' '}
+                    <span className="font-mono-nums">{u.publicPostCount} công khai</span>
+                  </span>
+                  {u.id !== user.id ? (
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLockUser(u)}
+                        className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                        title={u.status === 'locked' ? 'Mở khóa' : 'Khóa tài khoản'}
+                      >
+                        {u.status === 'locked' ? (
+                          <Unlock className="w-3.5 h-3.5" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRoleUser(u)}
+                        className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                        title={u.role === 'admin' ? 'Hạ về Thành viên' : 'Cấp quyền Admin'}
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u)}
+                        className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                        title="Xóa hồ sơ tài khoản"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">
+                      Đang đăng nhập
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop & Tablet Table */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8]">
+                  <th className="py-3 pr-4">Thành viên</th>
+                  <th className="py-3 pr-4">Vai trò</th>
+                  <th className="py-3 pr-4">Trạng thái</th>
+                  <th className="py-3 pr-4">Bài viết</th>
+                  <th className="py-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                {usersList.map((u) => (
+                  <tr key={u.id}>
+                    <td className="py-3.5 pr-4">
+                      <div className="flex items-center gap-3">
+                        <UserAvatar
+                          avatarId={u.avatarId}
+                          name={u.displayName}
+                          sizeClass="w-9 h-9"
+                          thumb
+                        />
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => navigate('profile', { profileUserId: u.id })}
+                            className="font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:underline block truncate"
+                          >
+                            {u.displayName}
+                          </button>
+                          <span className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] truncate block">
+                            {u.email}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      {u.role === 'admin' ? 'Quản trị viên' : 'Thành viên'}
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      <span
+                        className={
+                          u.status === 'locked'
+                            ? 'text-[#D14343] dark:text-[#F07167] font-medium'
+                            : 'text-[#1B7A5E] dark:text-[#34B88E] font-medium'
+                        }
+                      >
+                        {u.status === 'locked' ? 'Đã khóa' : 'Hoạt động'}
+                      </span>
+                    </td>
+                    <td className="py-3.5 pr-4 font-mono-nums">
+                      {u.publicPostCount} công khai
+                    </td>
+                    <td className="py-3.5 text-right">
+                      {u.id !== user.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleLockUser(u)}
+                            className="p-2 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                            title={u.status === 'locked' ? 'Mở khóa' : 'Khóa tài khoản'}
+                          >
+                            {u.status === 'locked' ? (
+                              <Unlock className="w-3.5 h-3.5" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRoleUser(u)}
+                            className="p-2 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                            title={u.role === 'admin' ? 'Hạ về Thành viên' : 'Cấp quyền Admin'}
+                          >
+                            <Shield className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="p-2 rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            title="Xóa hồ sơ tài khoản"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Bạn đang đăng nhập</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: MODERATION */}
+      {tab === 'moderation' && (
+        <div className="space-y-6">
+          {/* Reports */}
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+            <h2 className="font-serif-display text-xl font-semibold">
+              Báo cáo nội dung ({reportsList.filter((r) => r.status === 'open').length} chờ xử lý)
+            </h2>
+            {reportsList.length === 0 ? (
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chưa có báo cáo vi phạm nào.</p>
+            ) : (
+              <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                {reportsList.map((r) => (
+                  <li key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                        [{r.target_type === 'post' ? 'Bài viết' : 'Bình luận'}] {r.reason}
+                      </p>
+                      <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">
+                        Người báo cáo: {r.reporter_name} · Trạng thái:{' '}
+                        <strong>
+                          {r.status === 'open'
+                            ? 'Chờ xử lý'
+                            : r.status === 'resolved'
+                              ? 'Đã xử lý'
+                              : 'Bỏ qua'}
+                        </strong>
+                      </p>
+                    </div>
+                    {r.status === 'open' && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleReportStatus(r.id, 'resolved')}
+                          className="px-3 py-1.5 rounded-lg site-btn-primary text-xs inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Đã xử lý
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReportStatus(r.id, 'dismissed')}
+                          className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] text-xs inline-flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" /> Bỏ qua
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Posts Moderation */}
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-serif-display text-xl font-semibold">
+                Quản lý bài viết ({postsList.length})
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={postSearch}
+                  onChange={(e) => setPostSearch(e.target.value)}
+                  placeholder="Tìm tiêu đề hoặc tác giả..."
+                  className="px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                />
+                <select
+                  value={postVisFilter}
+                  onChange={(e) => setPostVisFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                >
+                  <option value="">Tất cả bài viết</option>
+                  <option value="visible">Đang hiển thị công khai</option>
+                  <option value="hidden">Đang bị ẩn</option>
+                  <option value="private">Riêng tư / Bản nháp của bạn</option>
+                </select>
+              </div>
+            </div>
+
+            <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+              {postsList.map((p) => (
+                <li key={p.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-sm text-[#18221E] dark:text-[#EEF3F0] truncate">
+                      {p.title || '(Không tiêu đề)'}
+                    </p>
+                    <p className="text-[#52605A] dark:text-[#9EB0A8]">
+                      {p.authorName} · {p.entryDate} ·{' '}
+                      {p.visibility === 'public'
+                        ? 'Công khai'
+                        : p.visibility === 'draft'
+                          ? 'Bản nháp'
+                          : 'Riêng tư'}
+                      {p.isFeatured && ' · Nổi bật'}
+                      {p.hiddenByAdmin && ' · Đang ẩn khỏi cộng đồng'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {p.userId === user.id && (
+                      <button
+                        type="button"
+                        onClick={() => openEditPostModal(p)}
+                        className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Sửa</span>
+                      </button>
+                    )}
+                    {p.visibility === 'public' && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFeaturePost(p)}
+                        className={`px-3 py-1.5 rounded-lg border inline-flex items-center gap-1 transition-colors ${
+                          p.isFeatured
+                            ? 'border-[#E6B87A] text-[#B86814] bg-[#FFF6EA] dark:border-[#6B4A21] dark:text-[#F2AE52] dark:bg-[#2B2114]'
+                            : 'border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                        }`}
+                        title={p.isFeatured ? 'Bỏ ghim Nổi bật' : 'Ghim lên mục Nổi bật'}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${p.isFeatured ? 'fill-current' : ''}`} />
+                        <span>{p.isFeatured ? 'Nổi bật' : 'Ghim'}</span>
+                      </button>
+                    )}
+                    {p.visibility === 'public' && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleHidePost(p)}
+                        className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1 transition-colors"
+                      >
+                        {p.hiddenByAdmin ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        <span>{p.hiddenByAdmin ? 'Hiện lại' : 'Ẩn bài'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePost(p)}
+                      className="p-2 rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                      aria-label="Xóa bài"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* Recent Comments */}
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+            <h2 className="font-serif-display text-xl font-semibold">
+              Bình luận gần đây ({commentsList.length})
+            </h2>
+            {commentsList.length === 0 ? (
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chưa có bình luận nào.</p>
+            ) : (
+              <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                {commentsList.map((c) => (
+                  <li key={c.id} className="py-3 flex items-start justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                        {c.author_name} · <span className="text-[#6E7D76] dark:text-[#9EB0A8]">trên “{c.post_title}”</span>
+                      </p>
+                      <p className="mt-1 text-[#52605A] dark:text-[#9EB0A8]">{c.content}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteComment(c)}
+                      className="p-1.5 rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] shrink-0 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: SHARED WEBSITE MUSIC LIBRARY & INDEPENDENT AMBIENT MUSIC */}
+      {tab === 'music' && (
+        <div className="space-y-8">
+          {/* Section A: Independent Background Music (Nhạc nền riêng) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <section className="lg:col-span-5 site-paper-sheet rounded-2xl border p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] flex items-center justify-center text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                  <AudioLines className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="font-serif-display text-lg font-semibold leading-tight">
+                    Tải nhạc nền riêng (Bật / Dừng độc lập)
+                  </h2>
+                  <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">
+                    Tách biệt hoàn toàn với khung nhạc bên phải
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] leading-relaxed">
+                Hỗ trợ MP3, WAV, OGG (tối đa 24MB). Người truy cập có thể bật, dừng hoặc nhấn tiếp tục
+                lại đúng đoạn đang nghe ở góc riêng của nhạc nền.
+              </p>
+
+              <input
+                type="text"
+                value={ambientTitle}
+                onChange={(e) => setAmbientTitle(e.target.value)}
+                placeholder="Tên bản nhạc nền (để trống nếu lấy tên tệp)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+              />
+
+              <div>
+                <input
+                  ref={ambientFileRef}
+                  type="file"
+                  accept=".mp3,.wav,.ogg,audio/*"
+                  multiple
+                  onChange={handleUploadAmbientFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingAmbient}
+                  onClick={() => ambientFileRef.current?.click()}
+                  className="w-full px-4 py-2.5 rounded-xl site-btn-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  <AudioLines className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingAmbient
+                      ? ambientUploadProgress
+                        ? `Đang tải nhạc nền (${ambientUploadProgress.percent}%)`
+                        : 'Đang chuẩn bị...'
+                      : 'Chọn tệp nhạc nền tải lên'}
+                  </span>
+                </button>
+              </div>
+
+              {uploadingAmbient && ambientUploadProgress && (
+                <div className="rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] bg-[#F6F8F7] dark:bg-[#111615] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                      {ambientUploadProgress.total > 1
+                        ? `Bản ${ambientUploadProgress.index}/${ambientUploadProgress.total}: `
+                        : ''}
+                      {ambientUploadProgress.fileName}
+                    </span>
+                    <span className="font-mono-nums font-semibold text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                      {ambientUploadProgress.percent}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#DCE4DF] dark:bg-[#2B3632] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${Math.max(4, ambientUploadProgress.percent)}%`,
+                        backgroundColor: 'var(--accent-sage-deep)',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="lg:col-span-7 site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-serif-display text-xl font-semibold">
+                  Danh sách nhạc nền ({ambientTracksList.length})
+                </h2>
+              </div>
+              {ambientTracksList.length === 0 ? (
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-6">
+                  Chưa có bản nhạc nền riêng nào. Hãy tải lên bản nhạc nhẹ nhàng để hiển thị ở khung nhạc nền.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                  {ambientTracksList.map((tr, idx) => (
+                    <li key={tr.id} className="py-3.5 space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-10 h-10 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
+                            <AudioLines className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium truncate">
+                              {tr.title} {tr.isDefault && '· Mặc định'}
+                            </p>
+                            <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] truncate">
+                              Nhạc nền · {formatDuration(tr.durationSeconds)} ·{' '}
+                              {tr.isEnabled ? 'Đang bật' : 'Đang ẩn'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-wrap shrink-0 self-end sm:self-auto">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveAmbient(idx, -1)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] disabled:opacity-30 transition-colors"
+                            title="Đưa lên"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === ambientTracksList.length - 1}
+                            onClick={() => handleMoveAmbient(idx, 1)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] disabled:opacity-30 transition-colors"
+                            title="Đưa xuống"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAmbient(tr.id, { isDefault: !tr.isDefault })}
+                            className={`p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors ${
+                              tr.isDefault ? 'text-[#D9822B] dark:text-[#F2AE52]' : 'text-[#52605A] dark:text-[#9EB0A8]'
+                            }`}
+                            title="Đặt làm nhạc nền mặc định"
+                          >
+                            <Star className={`w-3.5 h-3.5 ${tr.isDefault ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAmbient(tr.id, { isEnabled: !tr.isEnabled })}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                            title={tr.isEnabled ? 'Ẩn nhạc nền' : 'Bật nhạc nền'}
+                          >
+                            {tr.isEnabled ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAmbientId(editingAmbientId === tr.id ? null : tr.id);
+                              setEditAmbientTitle(tr.title);
+                            }}
+                            className="px-2.5 min-h-[34px] rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-[11px] transition-colors"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAmbient(tr)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            title="Xóa nhạc nền"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {editingAmbientId === tr.id && (
+                        <div className="pt-2 flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            value={editAmbientTitle}
+                            onChange={(e) => setEditAmbientTitle(e.target.value)}
+                            className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateAmbient(tr.id, {
+                                title: editAmbientTitle,
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-lg site-btn-primary text-xs"
+                          >
+                            Lưu
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+
+          {/* Section B: Main Website Music Player Library */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Playlists & Upload */}
+            <div className="lg:col-span-5 space-y-6">
+              <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+                <h2 className="font-serif-display text-lg font-semibold">Tải nhạc lên trình phát chính (Góc phải)</h2>
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                  Hỗ trợ MP3, WAV, OGG (tối đa 24MB). Toàn bộ người dùng và khách đều nghe được đồng bộ
+                  theo thời gian thực các bài đang bật.
+                </p>
+
+                <input
+                  type="text"
+                  value={trackTitle}
+                  onChange={(e) => setTrackTitle(e.target.value)}
+                  placeholder="Tên bài hát (để trống nếu lấy tên tệp)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                />
+                <input
+                  type="text"
+                  value={trackArtist}
+                  onChange={(e) => setTrackArtist(e.target.value)}
+                  placeholder="Tên nghệ sĩ (mặc định: Góc Riêng)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                />
+                <select
+                  value={trackPlaylistId}
+                  onChange={(e) => setTrackPlaylistId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                >
+                  <option value="">Không thuộc playlist riêng</option>
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.name}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={coverFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleSelectCoverFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingMusic}
+                    onClick={() => coverFileRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{pendingCoverFile ? 'Đã chọn ảnh bìa ✓' : 'Ảnh bìa (tùy chọn)'}</span>
+                  </button>
+
+                  <input
+                    ref={musicFileRef}
+                    type="file"
+                    accept=".mp3,.wav,.ogg,audio/*"
+                    multiple
+                    onChange={handleUploadMusicFiles}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingMusic}
+                    onClick={() => musicFileRef.current?.click()}
+                    className="flex-1 px-4 py-2.5 rounded-xl site-btn-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingMusic
+                        ? uploadProgress
+                          ? `Đang tải (${uploadProgress.percent}%)`
+                          : 'Đang chuẩn bị...'
+                        : 'Chọn tệp nhạc'}
+                    </span>
+                  </button>
+                </div>
+
+                {uploadingMusic && uploadProgress && (
+                  <div className="rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] bg-[#F6F8F7] dark:bg-[#111615] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                        {uploadProgress.total > 1
+                          ? `Bài ${uploadProgress.index}/${uploadProgress.total}: `
+                          : ''}
+                        {uploadProgress.fileName}
+                      </span>
+                      <span className="font-mono-nums font-semibold text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                        {uploadProgress.percent}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[#DCE4DF] dark:bg-[#2B3632] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${Math.max(4, uploadProgress.percent)}%`,
+                          backgroundColor: 'var(--accent-sage-deep)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Playlists Manager */}
+              <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+                <h2 className="font-serif-display text-lg font-semibold">Danh sách phát (Playlists)</h2>
+                <form onSubmit={handleCreatePlaylist} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newPlaylistName}
+                    onChange={(e) => setNewPlaylistName(e.target.value)}
+                    placeholder="Tên playlist mới..."
+                    className="flex-1 px-3.5 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-2 rounded-xl site-btn-primary text-xs inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tạo
+                  </button>
+                </form>
+                {playlists.length > 0 && (
+                  <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                    {playlists.map((pl) => (
+                      <li key={pl.id} className="py-2 flex items-center justify-between text-xs">
+                        <span>{pl.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePlaylist(pl)}
+                          className="text-[#D14343] dark:text-[#F07167] p-1 rounded-lg hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Tracks List */}
+            <section className="lg:col-span-7 site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-4">
+              <h2 className="font-serif-display text-xl font-semibold">
+                Danh sách bài hát hệ thống ({musicTracks.length})
+              </h2>
+              {musicTracks.length === 0 ? (
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-6">Chưa có bài hát chung nào.</p>
+              ) : (
+                <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                  {musicTracks.map((tr, idx) => (
+                    <li key={tr.id} className="py-3.5 space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
+                            {tr.coverMediaId ? (
+                              <PublicMediaImage
+                                mediaId={tr.coverMediaId}
+                                alt={tr.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Music className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium truncate">
+                              {tr.title} {tr.isDefault && '· Mặc định'}
+                            </p>
+                            <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] truncate">
+                              {tr.artist} · {formatDuration(tr.durationSeconds)} ·{' '}
+                              {tr.isEnabled ? 'Đang bật' : 'Đang ẩn'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-wrap shrink-0 self-end sm:self-auto">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveTrack(idx, -1)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] disabled:opacity-30 transition-colors"
+                            title="Đưa lên"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === musicTracks.length - 1}
+                            onClick={() => handleMoveTrack(idx, 1)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] disabled:opacity-30 transition-colors"
+                            title="Đưa xuống"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateTrack(tr.id, { isDefault: !tr.isDefault })}
+                            className={`p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors ${
+                              tr.isDefault ? 'text-[#D9822B] dark:text-[#F2AE52]' : 'text-[#52605A] dark:text-[#9EB0A8]'
+                            }`}
+                            title="Đặt làm bài mặc định"
+                          >
+                            <Star className={`w-3.5 h-3.5 ${tr.isDefault ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateTrack(tr.id, { isEnabled: !tr.isEnabled })}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                            title={tr.isEnabled ? 'Ẩn bài hát' : 'Bật bài hát'}
+                          >
+                            {tr.isEnabled ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTrackId(editingTrackId === tr.id ? null : tr.id);
+                              setEditTrackTitle(tr.title);
+                              setEditTrackArtist(tr.artist);
+                            }}
+                            className="px-2.5 min-h-[34px] rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-[11px] transition-colors"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTrack(tr)}
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            title="Xóa bài hát"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {editingTrackId === tr.id && (
+                        <div className="pt-2 flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            value={editTrackTitle}
+                            onChange={(e) => setEditTrackTitle(e.target.value)}
+                            className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={editTrackArtist}
+                            onChange={(e) => setEditTrackArtist(e.target.value)}
+                            className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateTrack(tr.id, {
+                                title: editTrackTitle,
+                                artist: editTrackArtist,
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-lg site-btn-primary text-xs"
+                          >
+                            Lưu
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: APPEARANCE & BRANDING */}
+      {tab === 'appearance' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Theme Presets, Colors & Background Controls */}
+            <section className="lg:col-span-7 site-paper-sheet rounded-2xl border p-6 space-y-6">
+              <div className="flex items-center justify-between">
+                <h2 className="font-serif-display text-xl font-semibold">
+                  Bảng màu &amp; Hình nền website
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleResetAppearance}
+                  className="text-xs text-[#52605A] dark:text-[#9EB0A8] hover:underline inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Mặc định
+                </button>
+              </div>
+
+              {/* 5 Presets */}
+              <div>
+                <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-2">
+                  Mẫu màu gợi ý (5 Preset)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {(Object.keys(THEME_PRESETS) as ThemePresetId[]).map((pid) => {
+                    const p = THEME_PRESETS[pid];
+                    const selected = draftApp.preset === pid;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => handleSelectPreset(pid)}
+                        className={`p-3 rounded-xl border text-left text-xs flex items-center gap-2.5 transition-colors ${
+                          selected
+                            ? 'border-[#1B7A5E] dark:border-[#34B88E] bg-[#EBF0ED]/70 dark:bg-[#222B28] font-semibold'
+                            : 'border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#F6F8F7] dark:hover:bg-[#1E2623]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center -space-x-1.5 shrink-0">
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15 dark:border-white/20"
+                            style={{ backgroundColor: p.bgColor }}
+                          />
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15 dark:border-white/20"
+                            style={{ backgroundColor: p.cardColor }}
+                          />
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15 dark:border-white/20"
+                            style={{ backgroundColor: p.primaryColor }}
+                          />
+                        </span>
+                        <span className="truncate">{p.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Individual Color Pickers */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {[
+                  { key: 'primaryColor' as const, label: 'Màu chủ đạo' },
+                  { key: 'bgColor' as const, label: 'Màu nền trang' },
+                  { key: 'cardColor' as const, label: 'Màu nền thẻ' },
+                  { key: 'textColor' as const, label: 'Màu chữ chính' },
+                  { key: 'buttonColor' as const, label: 'Màu nút bấm' },
+                  { key: 'borderColor' as const, label: 'Màu đường viền' },
+                ].map((c) => (
+                  <label key={c.key} className="block space-y-1">
+                    <span className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">{c.label}</span>
+                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632]">
+                      <input
+                        type="color"
+                        value={draftApp[c.key]}
+                        onChange={(e) => updateDraftApp({ ...draftApp, [c.key]: e.target.value })}
+                        className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
+                      />
+                      <span className="text-xs font-mono-nums">{draftApp[c.key]}</span>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              {/* Default Font */}
+              <div>
+                <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-1.5">
+                  Phông chữ mặc định của website
+                </label>
+                <select
+                  value={draftApp.defaultFont}
+                  onChange={(e) =>
+                    updateDraftApp({
+                      ...draftApp,
+                      defaultFont: e.target.value as SiteAppearanceConfig['defaultFont'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                >
+                  {FONT_OPTIONS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Background Settings */}
+              <div className="pt-4 border-t border-[#DCE4DF] dark:border-[#2B3632] space-y-5">
+                <div className="rounded-2xl border border-[#DCE4DF] dark:border-[#2B3632] bg-[#F6F8F7] dark:bg-[#111615] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                        Hình nền ảnh của website
+                      </p>
+                      <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">
+                        Hỗ trợ JPG, PNG, WEBP, GIF (tối đa 12MB). Tải lên sẽ áp dụng ngay làm nền web.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-[#DCE4DF] dark:border-[#2B3632] bg-[#EBF0ED]/60 dark:bg-[#222B28]">
+                    {draftApp.homeBgMediaId ? (
+                      <>
+                        <div
+                          className="w-full h-full"
+                          style={{
+                            filter: `brightness(${draftApp.bgBrightness}%) blur(${draftApp.bgBlur ?? 0}px)`,
+                            transform: (draftApp.bgBlur ?? 0) > 0 ? 'scale(1.04)' : undefined,
+                          }}
+                        >
+                          <PublicMediaImage
+                            mediaId={draftApp.homeBgMediaId}
+                            alt="Hình nền website hiện tại"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          style={{ opacity: draftApp.overlayOpacity, backgroundColor: draftApp.bgColor }}
+                          className="absolute inset-0 pointer-events-none"
+                        />
+                      </>
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-[#52605A] dark:text-[#9EB0A8] p-4 text-center">
+                        <ImageIcon className="w-7 h-7 mb-2 opacity-60" />
+                        <p className="text-xs font-medium">Chưa có ảnh nền tùy chỉnh</p>
+                        <p className="text-[11px] opacity-80 mt-0.5">
+                          Chọn một ảnh để làm hình nền cho website
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    ref={homeBgFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      e.target.value = '';
+                      handleUploadAsset(picked, 'home_bg');
+                    }}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={uploadingAsset === 'home_bg' || savingApp}
+                      onClick={() => homeBgFileRef.current?.click()}
+                      className="min-h-[42px] px-4 py-2 rounded-xl site-btn-primary text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {uploadingAsset === 'home_bg'
+                          ? 'Đang tải lên...'
+                          : draftApp.homeBgMediaId
+                            ? 'Đổi ảnh nền web'
+                            : 'Tải ảnh làm hình nền web'}
+                      </span>
+                    </button>
+
+                    {draftApp.homeBgMediaId && (
+                      <button
+                        type="button"
+                        disabled={savingApp || uploadingAsset === 'home_bg'}
+                        onClick={() => handleRemoveBgImage('home_bg')}
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Gỡ ảnh nền</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 text-xs font-medium cursor-pointer min-h-[36px]">
+                  <input
+                    type="checkbox"
+                    checked={draftApp.useSharedBg}
+                    onChange={(e) => updateDraftApp({ ...draftApp, useSharedBg: e.target.checked })}
+                    className="w-4 h-4 accent-[#1B7A5E]"
+                  />
+                  <span>Áp dụng hình nền này cho toàn bộ website</span>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium">Kiểu nền chính (Trang chủ / Toàn web)</p>
+                    <select
+                      value={draftApp.homeBgType}
+                      onChange={(e) =>
+                        updateDraftApp({
+                          ...draftApp,
+                          homeBgType: e.target.value as SiteAppearanceConfig['homeBgType'],
+                        })
+                      }
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                    >
+                      <option value="default">Mặc định tối giản</option>
+                      <option value="solid">Màu đơn sắc</option>
+                      <option value="gradient">Chuyển sắc (Gradient)</option>
+                      <option value="image">Ảnh tải lên</option>
+                    </select>
+                    {draftApp.homeBgType === 'solid' && (
+                      <input
+                        type="color"
+                        value={draftApp.homeBgValue || '#EBF0ED'}
+                        onChange={(e) => updateDraftApp({ ...draftApp, homeBgValue: e.target.value })}
+                        className="w-full h-9 rounded-lg cursor-pointer"
+                      />
+                    )}
+                    {draftApp.homeBgType === 'gradient' && (
+                      <input
+                        type="text"
+                        value={draftApp.homeBgValue}
+                        onChange={(e) => updateDraftApp({ ...draftApp, homeBgValue: e.target.value })}
+                        placeholder="linear-gradient(135deg, #F6F8F7, #DCEAE3)"
+                        className="w-full px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                      />
+                    )}
+                  </div>
+
+                  {!draftApp.useSharedBg && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium">Nền riêng trang Cộng đồng</p>
+                      <select
+                        value={draftApp.communityBgType}
+                        onChange={(e) =>
+                          updateDraftApp({
+                            ...draftApp,
+                            communityBgType: e.target.value as SiteAppearanceConfig['communityBgType'],
+                          })
+                        }
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                      >
+                        <option value="default">Mặc định tối giản</option>
+                        <option value="solid">Màu đơn sắc</option>
+                        <option value="gradient">Chuyển sắc (Gradient)</option>
+                        <option value="image">Ảnh tải lên</option>
+                      </select>
+                      {draftApp.communityBgType === 'solid' && (
+                        <input
+                          type="color"
+                          value={draftApp.communityBgValue || '#EBF0ED'}
+                          onChange={(e) =>
+                            updateDraftApp({ ...draftApp, communityBgValue: e.target.value })
+                          }
+                          className="w-full h-9 rounded-lg cursor-pointer"
+                        />
+                      )}
+                      {draftApp.communityBgType === 'gradient' && (
+                        <input
+                          type="text"
+                          value={draftApp.communityBgValue}
+                          onChange={(e) =>
+                            updateDraftApp({ ...draftApp, communityBgValue: e.target.value })
+                          }
+                          placeholder="linear-gradient(135deg, #F6F8F7, #DCEAE3)"
+                          className="w-full px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                        />
+                      )}
+                      {draftApp.communityBgType === 'image' && (
+                        <div className="space-y-2">
+                          {draftApp.communityBgMediaId && (
+                            <div className="aspect-video w-full rounded-xl overflow-hidden border border-[#DCE4DF] dark:border-[#2B3632]">
+                              <PublicMediaImage
+                                mediaId={draftApp.communityBgMediaId}
+                                alt="Hình nền Cộng đồng"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <input
+                            ref={commBgFileRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0];
+                              e.target.value = '';
+                              handleUploadAsset(picked, 'community_bg');
+                            }}
+                            className="hidden"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={uploadingAsset === 'community_bg' || savingApp}
+                              onClick={() => commBgFileRef.current?.click()}
+                              className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Upload className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {uploadingAsset === 'community_bg'
+                                  ? 'Đang tải...'
+                                  : 'Tải ảnh nền Cộng đồng'}
+                              </span>
+                            </button>
+                            {draftApp.communityBgMediaId && (
+                              <button
+                                type="button"
+                                disabled={savingApp}
+                                onClick={() => handleRemoveBgImage('community_bg')}
+                                className="min-h-[40px] px-3 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs text-[#D14343] dark:text-[#F07167] inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Gỡ</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Overlay, Brightness & Blur Sliders */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span>Độ mờ lớp phủ</span>
+                      <span className="font-mono-nums">{Math.round(draftApp.overlayOpacity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.85}
+                      step={0.05}
+                      value={draftApp.overlayOpacity}
+                      onChange={(e) =>
+                        updateDraftApp({ ...draftApp, overlayOpacity: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#1B7A5E]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span>Độ sáng nền</span>
+                      <span className="font-mono-nums">{draftApp.bgBrightness}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={130}
+                      step={5}
+                      value={draftApp.bgBrightness}
+                      onChange={(e) =>
+                        updateDraftApp({ ...draftApp, bgBrightness: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#1B7A5E]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span>Độ mờ nhòe (Blur)</span>
+                      <span className="font-mono-nums">{draftApp.bgBlur ?? 0}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={12}
+                      step={1}
+                      value={draftApp.bgBlur ?? 0}
+                      onChange={(e) =>
+                        updateDraftApp({ ...draftApp, bgBlur: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#1B7A5E]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingApp}
+                onClick={handleSaveAppearance}
+                className="w-full min-h-[44px] py-3 rounded-xl site-btn-primary text-sm font-medium whitespace-nowrap"
+              >
+                {savingApp ? 'Đang lưu giao diện...' : 'Lưu cấu hình giao diện'}
+              </button>
+            </section>
+
+            {/* Right Column: Live Preview & Branding */}
+            <div className="lg:col-span-5 space-y-6">
+              {/* Live Mini Preview */}
+              <section className="site-paper-sheet rounded-2xl border p-6 space-y-3">
+                <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                  Xem trước giao diện trực tiếp
+                </p>
+                <div
+                  style={{
+                    backgroundColor:
+                      draftApp.homeBgType === 'solid' && draftApp.homeBgValue
+                        ? draftApp.homeBgValue
+                        : draftApp.bgColor,
+                    backgroundImage:
+                      draftApp.homeBgType === 'gradient' && draftApp.homeBgValue
+                        ? draftApp.homeBgValue
+                        : undefined,
+                    color: draftApp.textColor,
+                    borderColor: draftApp.borderColor,
+                  }}
+                  className="relative rounded-2xl border p-5 overflow-hidden"
+                >
+                  {draftApp.homeBgType === 'image' && draftApp.homeBgMediaId && (
+                    <div
+                      className="absolute inset-0 overflow-hidden"
+                      style={{
+                        filter: `brightness(${draftApp.bgBrightness}%) blur(${draftApp.bgBlur ?? 0}px)`,
+                        transform: (draftApp.bgBlur ?? 0) > 0 ? 'scale(1.04)' : undefined,
+                      }}
+                    >
+                      <PublicMediaImage
+                        mediaId={draftApp.homeBgMediaId}
+                        alt="Xem trước hình nền"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      opacity: draftApp.overlayOpacity,
+                      backgroundColor: draftApp.bgColor,
+                    }}
+                    className="absolute inset-0 pointer-events-none"
+                  />
+                  <div
+                    style={{
+                      backgroundColor: draftApp.cardColor,
+                      borderColor: draftApp.borderColor,
+                    }}
+                    className="relative z-10 rounded-xl border p-4 space-y-2 shadow-sm"
+                  >
+                    <p className="font-serif-display text-base font-semibold">
+                      {draftBrand.siteName}
+                    </p>
+                    <p className="text-xs opacity-80">{draftBrand.heroGreeting}</p>
+                    <span
+                      style={{ backgroundColor: draftApp.buttonColor }}
+                      className="inline-block px-3 py-1.5 rounded-lg text-[11px] font-medium text-white"
+                    >
+                      Nút hành động mẫu
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              {/* Branding Form */}
+              <form
+                onSubmit={handleSaveBranding}
+                className="site-paper-sheet rounded-2xl border p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-serif-display text-lg font-semibold">Thông tin thương hiệu</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      draftBrandDirtyRef.current = true;
+                      setDraftBrand(DEFAULT_BRANDING);
+                    }}
+                    className="text-xs text-[#52605A] dark:text-[#9EB0A8] hover:underline"
+                  >
+                    Đặt lại
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-[#52605A] dark:text-[#9EB0A8] mb-1">Tên website</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={draftBrand.siteName}
+                    onChange={(e) => {
+                      draftBrandDirtyRef.current = true;
+                      setDraftBrand({ ...draftBrand, siteName: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#52605A] dark:text-[#9EB0A8] mb-1">Slogan</label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={draftBrand.slogan}
+                    onChange={(e) => {
+                      draftBrandDirtyRef.current = true;
+                      setDraftBrand({ ...draftBrand, slogan: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#52605A] dark:text-[#9EB0A8] mb-1">Lời chào trang chủ</label>
+                  <input
+                    type="text"
+                    maxLength={180}
+                    value={draftBrand.heroGreeting}
+                    onChange={(e) => {
+                      draftBrandDirtyRef.current = true;
+                      setDraftBrand({ ...draftBrand, heroGreeting: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#52605A] dark:text-[#9EB0A8] mb-1">Mô tả chào mừng</label>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={draftBrand.heroDescription}
+                    onChange={(e) => {
+                      draftBrandDirtyRef.current = true;
+                      setDraftBrand({ ...draftBrand, heroDescription: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={logoFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => handleUploadAsset(e.target.files?.[0], 'logo')}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoFileRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" /> Tải Logo
+                  </button>
+                  {draftBrand.logoMediaId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        draftBrandDirtyRef.current = true;
+                        setDraftBrand({ ...draftBrand, logoMediaId: null });
+                      }}
+                      className="text-xs text-[#D14343] dark:text-[#F07167] hover:underline"
+                    >
+                      Gỡ logo
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingBrand}
+                  className="w-full py-2.5 rounded-xl site-btn-primary text-xs font-medium"
+                >
+                  {savingBrand ? 'Đang lưu...' : 'Lưu thông tin thương hiệu'}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: SYSTEM LOGS & BACKUP */}
+      {tab === 'system' && (
+        <div className="space-y-6">
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <h2 className="font-serif-display text-xl font-semibold">
+                Đồng bộ dữ liệu dùng chung thời gian thực
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed text-[#52605A] dark:text-[#9EB0A8]">
+              Mọi tài khoản Quản trị viên, Thành viên và Khách truy cập đều kết nối cùng một cơ sở
+              dữ liệu đám mây dùng chung. Bài viết cộng đồng, thư viện nhạc nền và giao diện website
+              sẽ tự động đồng bộ tức thời giữa tất cả trình duyệt và phiên bản chia sẻ.
+            </p>
+          </section>
+
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+            <h2 className="font-serif-display text-xl font-semibold">
+              Sao lưu &amp; Khôi phục hệ thống
+            </h2>
+            <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+              Tải về bản sao lưu toàn bộ bài viết công khai, danh sách thành viên, thư viện nhạc và
+              cấu hình website, hoặc khôi phục cấu hình giao diện từ tệp JSON.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={handleDownloadSystemBackup}
+                className="px-4 py-2.5 rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" /> Tải bản sao lưu toàn hệ thống (.JSON)
+              </button>
+
+              <input
+                ref={restoreFileRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleRestoreSettingsBackup}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => restoreFileRef.current?.click()}
+                className="px-4 py-2.5 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs font-medium inline-flex items-center gap-2"
+              >
+                <Upload className="w-4 h-4" /> Khôi phục cấu hình từ JSON
+              </button>
+            </div>
+          </section>
+
+          <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+            <h2 className="font-serif-display text-xl font-semibold">
+              Nhật ký thao tác quản trị ({allLogs.length})
+            </h2>
+            {allLogs.length === 0 ? (
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chưa có nhật ký nào.</p>
+            ) : (
+              <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                {allLogs.map((l) => (
+                  <li key={l.id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
+                    <span>
+                      <strong>{l.admin_name || 'Admin'}</strong> · {l.action} · {l.detail}
+                    </span>
+                    <span className="font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8] shrink-0">
+                      {new Date(l.created_at).toLocaleString('vi-VN')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Edit Post Modal (Author Admin's own post) */}
+      <AnimatePresence>
+        {editingPost && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => !savingPostEdit && setEditingPost(null)}
+          >
+            <motion.form
+              initial={{ opacity: 0, scale: 0.98, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, y: 10 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSavePostEdit}
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#19201E] border site-hairline p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  Chỉnh sửa bài viết
+                </h3>
+                <button
+                  type="button"
+                  disabled={savingPostEdit}
+                  onClick={() => setEditingPost(null)}
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                  aria-label="Đóng"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-1">
+                  Tiêu đề
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={editPostTitle}
+                  onChange={(e) => setEditPostTitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-1">
+                  Nội dung
+                </label>
+                <textarea
+                  rows={5}
+                  maxLength={50000}
+                  value={editPostContent}
+                  onChange={(e) => setEditPostContent(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-1">
+                  Chế độ hiển thị
+                </label>
+                <select
+                  value={editPostVis}
+                  onChange={(e) =>
+                    setEditPostVis(e.target.value as 'public' | 'private' | 'draft')
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm"
+                >
+                  <option value="public">Công khai</option>
+                  <option value="private">Riêng tư</option>
+                  <option value="draft">Bản nháp</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingPostEdit}
+                  onClick={() => setEditingPost(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPostEdit}
+                  className="px-5 py-2 rounded-xl site-btn-primary text-xs font-medium disabled:opacity-50"
+                >
+                  {savingPostEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

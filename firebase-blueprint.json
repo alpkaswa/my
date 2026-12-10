@@ -1,0 +1,562 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account settings, email PII, role, and preferences isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarId": { "type": "string", "maxLength": 128 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "role": { "type": "string", "enum": ["member", "admin"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "readingPrefs": { "type": "object" },
+        "notificationPrefs": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "avatarId",
+        "bio",
+        "role",
+        "status",
+        "theme",
+        "readingPrefs",
+        "notificationPrefs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly visible non-PII author profile shown on community posts and profile pages.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarId": { "type": "string", "maxLength": 128 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "role": { "type": "string", "enum": ["member", "admin"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "avatarId", "bio", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminDoc": {
+      "title": "AdminDoc",
+      "description": "Authoritative RBAC admin lookup document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Directed follow relationship edge keyed by followerId and targetUserId.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "targetUserId", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed image stored in Firestore with strict visibility isolation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "kind": { "type": "string", "enum": ["avatar", "diary", "site_bg", "site_logo", "music_cover"] },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "originalName": { "type": "string", "maxLength": 180 },
+        "sizeBytes": { "type": "integer" },
+        "dataBase64": { "type": "string", "minLength": 10, "maxLength": 750000 },
+        "thumbBase64": { "type": "string", "maxLength": 150000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "visibility",
+        "kind",
+        "mimeType",
+        "originalName",
+        "sizeBytes",
+        "dataBase64",
+        "thumbBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiaryEntry": {
+      "title": "DiaryEntry",
+      "description": "Journal entry supporting private, draft, and public community visibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatarId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "moods": { "type": "array" },
+        "tags": { "type": "array" },
+        "images": { "type": "array" },
+        "voiceRecordingId": { "type": "string", "maxLength": 128 },
+        "visibility": { "type": "string", "enum": ["public", "private", "draft"] },
+        "isPrivate": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "hiddenByAdmin": { "type": "boolean" },
+        "wordCount": { "type": "integer" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "lastCommentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "authorName",
+        "authorAvatarId",
+        "title",
+        "content",
+        "entryDate",
+        "moods",
+        "tags",
+        "images",
+        "voiceRecordingId",
+        "visibility",
+        "isPrivate",
+        "isFavorite",
+        "isFeatured",
+        "hiddenByAdmin",
+        "wordCount",
+        "likesCount",
+        "commentsCount",
+        "lastCommentId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiaryDraft": {
+      "title": "DiaryDraft",
+      "description": "Auto-saved private diary editor draft per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "editingEntryId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "moods": { "type": "array" },
+        "tags": { "type": "array" },
+        "images": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["public", "private", "draft"] },
+        "isPrivate": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "editingEntryId",
+        "title",
+        "content",
+        "entryDate",
+        "moods",
+        "tags",
+        "images",
+        "visibility",
+        "isPrivate",
+        "updatedAt"
+      ]
+    },
+    "DiaryLike": {
+      "title": "DiaryLike",
+      "description": "Atomic like marker for a public diary post keyed by liker UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryId", "createdAt"]
+    },
+    "DiaryComment": {
+      "title": "DiaryComment",
+      "description": "Comment or reply attached to a public diary post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatarId": { "type": "string", "maxLength": 128 },
+        "authorRole": { "type": "string", "enum": ["member", "admin"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "likesCount": { "type": "integer" },
+        "isHidden": { "type": "boolean" },
+        "isPostPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "entryId",
+        "userId",
+        "authorName",
+        "authorAvatarId",
+        "authorRole",
+        "content",
+        "parentCommentId",
+        "likesCount",
+        "isHidden",
+        "isPostPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommentLike": {
+      "title": "CommentLike",
+      "description": "Atomic like marker on a comment keyed by liker UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "commentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "commentId", "createdAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Saved community post reference scoped privately to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryId", "createdAt"]
+    },
+    "VoiceRecording": {
+      "title": "VoiceRecording",
+      "description": "Strictly private voice diary metadata owned solely by the recording user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "transcript": { "type": "string", "maxLength": 30000 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "durationSeconds": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "totalSizeBytes": { "type": "integer" },
+        "moods": { "type": "array" },
+        "recordedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "diaryEntryId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "transcript",
+        "mimeType",
+        "durationSeconds",
+        "chunkCount",
+        "totalSizeBytes",
+        "moods",
+        "recordedDate",
+        "diaryEntryId",
+        "createdAt"
+      ]
+    },
+    "AudioChunk": {
+      "title": "AudioChunk",
+      "description": "Base64 audio chunk under 1MB Firestore document limit.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "dataBase64": { "type": "string", "minLength": 1, "maxLength": 850000 }
+      },
+      "required": ["index", "dataBase64"]
+    },
+    "SiteSettingsDoc": {
+      "title": "SiteSettingsDoc",
+      "description": "Global site appearance or branding configuration editable only by admins.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["appearance", "branding"] },
+        "data": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "data", "updatedBy", "updatedAt"]
+    },
+    "SitePlaylist": {
+      "title": "SitePlaylist",
+      "description": "Shared site music playlist curated by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "sortOrder": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "sortOrder", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SiteMusicTrack": {
+      "title": "SiteMusicTrack",
+      "description": "Shared ambient music track metadata with chunked audio payload.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "artist": { "type": "string", "maxLength": 100 },
+        "playlistId": { "type": "string", "maxLength": 128 },
+        "coverMediaId": { "type": "string", "maxLength": 128 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "durationSeconds": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "audioUrl": { "type": "string", "maxLength": 500 },
+        "isEnabled": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "artist",
+        "playlistId",
+        "coverMediaId",
+        "mimeType",
+        "durationSeconds",
+        "sizeBytes",
+        "chunkCount",
+        "audioUrl",
+        "isEnabled",
+        "isDefault",
+        "sortOrder",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteAmbientTrack": {
+      "title": "SiteAmbientTrack",
+      "description": "Separate admin-uploaded background ambient audio track metadata with chunked audio payload.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "durationSeconds": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "isEnabled": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "mimeType",
+        "durationSeconds",
+        "sizeBytes",
+        "chunkCount",
+        "isEnabled",
+        "isDefault",
+        "sortOrder",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification addressed to a specific recipient UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "actorAvatarId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["post_like", "comment_like", "post_bookmark", "comment", "reply", "follow", "system"] },
+        "postId": { "type": "string", "maxLength": 128 },
+        "commentId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 500 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "recipientId",
+        "actorId",
+        "actorName",
+        "actorAvatarId",
+        "type",
+        "postId",
+        "commentId",
+        "title",
+        "message",
+        "isRead",
+        "createdAt"
+      ]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Member report submitted on public content for admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "comment"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "targetType", "targetId", "reason", "status", "resolvedBy", "createdAt", "updatedAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Immutable administrative audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "detail": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminId", "adminName", "action", "targetType", "targetId", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account record including email PII and RBAC role."
+    },
+    "/users/{userId}/bookmarks/{entryId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Saved community diary entries scoped to the user."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public profile visible across community feeds and profiles."
+    },
+    "/publicProfiles/{targetUserId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Followers edge list for a user profile."
+    },
+    "/publicProfiles/{followerId}/following/{targetUserId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Following edge list for a user profile."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminDoc" },
+      "description": "Authoritative admin privileges registry."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Compressed image blobs with public or private ownership."
+    },
+    "/diaryEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/DiaryEntry" },
+      "description": "User diary entries (private, draft, or public community posts)."
+    },
+    "/diaryEntries/{entryId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/DiaryLike" },
+      "description": "Post like document synchronized atomically with likesCount."
+    },
+    "/diaryEntries/{entryId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/DiaryComment" },
+      "description": "Comments on public diary posts."
+    },
+    "/diaryEntries/{entryId}/comments/{commentId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/CommentLike" },
+      "description": "Comment like document synchronized atomically with comment likesCount."
+    },
+    "/diaryDrafts/{userId}": {
+      "schema": { "$ref": "#/entities/DiaryDraft" },
+      "description": "Owner-only auto-saved diary editor draft."
+    },
+    "/voiceRecordings/{voiceId}": {
+      "schema": { "$ref": "#/entities/VoiceRecording" },
+      "description": "Strictly owner-only voice recording metadata."
+    },
+    "/voiceRecordings/{voiceId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AudioChunk" },
+      "description": "Strictly owner-only audio chunks for voice recordings."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettingsDoc" },
+      "description": "Shared website appearance and branding configuration."
+    },
+    "/sitePlaylists/{playlistId}": {
+      "schema": { "$ref": "#/entities/SitePlaylist" },
+      "description": "Shared curated music playlists."
+    },
+    "/siteMusicTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/SiteMusicTrack" },
+      "description": "Shared music tracks managed by admins."
+    },
+    "/siteMusicTracks/{trackId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AudioChunk" },
+      "description": "Base64 audio chunks for shared music tracks."
+    },
+    "/siteAmbientTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/SiteAmbientTrack" },
+      "description": "Separate background ambient music tracks uploaded by admins."
+    },
+    "/siteAmbientTracks/{trackId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AudioChunk" },
+      "description": "Base64 audio chunks for separate background ambient tracks."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Recipient-scoped notifications."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Content moderation reports."
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Immutable admin audit log entries."
+    }
+  }
+}

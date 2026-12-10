@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Góc Riêng – My Private Space</title>
+    <meta name="description" content="Nhật ký cá nhân và cộng đồng chia sẻ câu chuyện hằng ngày." />
+    <meta property="og:title" content="Góc Riêng – My Private Space" />
+    <meta property="og:description" content="Viết nhật ký riêng tư, lưu kỷ niệm và đọc bài chia sẻ từ mọi người." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var targets = [window, Object.getPrototypeOf(window)];
+          for (var i = 0; i < targets.length; i++) {
+            var t = targets[i];
+            if (!t) continue;
+            var d = Object.getOwnPropertyDescriptor(t, 'fetch');
+            if (d && d.get && !d.set && d.configurable) {
+              Object.defineProperty(t, 'fetch', {
+                get: d.get,
+                set: function () {},
+                configurable: true,
+                enumerable: !!d.enumerable
+              });
+            }
+          }
+        } catch (_) {}
+        window.addEventListener('error', function (e) {
+          if (e && typeof e.filename === 'string' && e.filename.indexOf('chrome-extension://') === 0) {
+            e.preventDefault();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          }
+        }, true);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-[#F6F8F7] text-[#18221E] dark:bg-[#111615] dark:text-[#EEF3F0] antialiased selection:bg-[#1B7A5E]/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

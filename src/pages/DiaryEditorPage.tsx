@@ -1,0 +1,787 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Save,
+  ImagePlus,
+  X,
+  Lock,
+  Globe2,
+  FileEdit,
+  Trash2,
+  Plus,
+  Check,
+  RotateCcw,
+  Calendar,
+  Mic,
+} from 'lucide-react';
+import { useApp } from '../contexts/AppContext';
+import { getTodayIsoDate } from '../lib/api';
+import { uploadImageAssetToFirestore } from '../lib/firebaseMedia';
+import {
+  deleteCurrentDraft,
+  deleteDiaryEntry,
+  fetchCurrentDraft,
+  fetchMyDiaryEntries,
+  fetchMyDiaryEntry,
+  saveCurrentDraft,
+  saveDiaryEntry,
+} from '../lib/firebaseService';
+import {
+  MOOD_LIST,
+  SUGGESTED_TAGS,
+  type DiaryEntry,
+  type MediaAttachment,
+  type MoodId,
+  type PostVisibility,
+} from '../shared/moods';
+import { DIARY_WRITING_PROMPTS, isLikelyTestNoiseEntry } from '../shared/contentFilter';
+import { ProtectedImage } from '../components/AuthMedia';
+
+const VISIBILITY_OPTIONS: {
+  id: PostVisibility;
+  label: string;
+  desc: string;
+  icon: typeof Globe2;
+}[] = [
+  {
+    id: 'public',
+    label: 'Công khai',
+    desc: 'Mọi người có thể đọc trên Cộng đồng',
+    icon: Globe2,
+  },
+  {
+    id: 'private',
+    label: 'Riêng tư',
+    desc: 'Chỉ mình bạn xem được trong Kỷ niệm',
+    icon: Lock,
+  },
+  {
+    id: 'draft',
+    label: 'Bản nháp',
+    desc: 'Lưu tạm, chưa đăng lên website',
+    icon: FileEdit,
+  },
+];
+
+export function DiaryEditorPage() {
+  const {
+    user,
+    editEntryId,
+    setEditEntryId,
+    prefillDate,
+    setPrefillDate,
+    navigate,
+    showToast,
+    confirmAction,
+  } = useApp();
+
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [entryDate, setEntryDate] = useState(() => prefillDate || getTodayIsoDate());
+  const [moods, setMoods] = useState<MoodId[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [images, setImages] = useState<MediaAttachment[]>([]);
+  const [visibility, setVisibility] = useState<PostVisibility>('public');
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [recentList, setRecentList] = useState<DiaryEntry[]>([]);
+  const [showPrompts, setShowPrompts] = useState(true);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const hydratedRef = useRef(false);
+
+  const loadRecent = async () => {
+    if (!user) return;
+    try {
+      const list = await fetchMyDiaryEntries(user.id);
+      setRecentList(list.filter((e) => !isLikelyTestNoiseEntry(e)).slice(0, 6));
+    } catch {
+      // Ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    hydratedRef.current = false;
+    setLoading(true);
+
+    const load = async () => {
+      try {
+        if (editEntryId) {
+          const entry = await fetchMyDiaryEntry(editEntryId);
+          if (!active) return;
+          setTitle(entry.title);
+          setContent(entry.content);
+          setEntryDate(entry.entryDate);
+          setMoods(entry.moods);
+          setTags(entry.tags);
+          setImages(entry.images);
+          setVisibility(entry.visibility || (entry.isPrivate ? 'private' : 'public'));
+          setDraftSavedAt(null);
+        } else {
+          const draft = await fetchCurrentDraft(user.id);
+          if (!active) return;
+          if (
+            draft &&
+            !draft.editingEntryId &&
+            (draft.title || draft.content || draft.images.length > 0)
+          ) {
+            setTitle(draft.title);
+            setContent(draft.content);
+            setEntryDate(prefillDate || draft.entryDate || getTodayIsoDate());
+            setMoods(draft.moods);
+            setTags(draft.tags);
+            setImages(draft.images);
+            setVisibility(draft.visibility || (draft.isPrivate ? 'private' : 'public'));
+            setDraftSavedAt(
+              new Date(draft.updatedAt).toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            );
+          } else {
+            setTitle('');
+            setContent('');
+            setEntryDate(prefillDate || getTodayIsoDate());
+            setMoods([]);
+            setTags([]);
+            setImages([]);
+            setVisibility('public');
+            setDraftSavedAt(null);
+          }
+        }
+        if (prefillDate) setPrefillDate(null);
+        await loadRecent();
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Không thể tải trình soạn thảo.',
+          'error'
+        );
+      } finally {
+        if (active) {
+          setLoading(false);
+          hydratedRef.current = true;
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [editEntryId, prefillDate, setPrefillDate, showToast, user?.id]);
+
+  // Debounced auto-save draft to Firestore (1.2s)
+  useEffect(() => {
+    if (!hydratedRef.current || loading || !user) return;
+    const hasContent =
+      title.trim().length > 0 ||
+      content.trim().length > 0 ||
+      moods.length > 0 ||
+      tags.length > 0 ||
+      images.length > 0;
+    if (!hasContent) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await saveCurrentDraft(user.id, {
+          editingEntryId: editEntryId,
+          title,
+          content,
+          entryDate,
+          moods,
+          tags,
+          images,
+          visibility,
+          isPrivate: visibility !== 'public',
+        });
+        setDraftSavedAt(
+          new Date(res.updatedAt).toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        );
+      } catch {
+        // Silent auto-save failure
+      }
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [title, content, entryDate, moods, tags, images, visibility, editEntryId, loading, user]);
+
+  const toggleMood = (id: MoodId) => {
+    setMoods((prev) => {
+      if (prev.includes(id)) return prev.filter((m) => m !== id);
+      if (prev.length >= 4) {
+        showToast('Chỉ chọn được tối đa 4 cảm xúc cho mỗi bài.', 'info');
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const addTag = (raw: string) => {
+    const cleaned = raw.trim().slice(0, 40);
+    if (!cleaned) return;
+    if (tags.length >= 8) {
+      showToast('Bạn có thể gắn tối đa 8 thẻ phân loại.', 'info');
+      setTagInput('');
+      return;
+    }
+    if (!tags.includes(cleaned)) {
+      setTags((prev) => [...prev, cleaned]);
+    }
+    setTagInput('');
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!user) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    if (images.length >= 6) {
+      showToast('Mỗi bài viết đính kèm tối đa 6 hình ảnh.', 'info');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const remainingSlots = Math.max(0, 6 - images.length);
+      for (const file of Array.from(files).slice(0, remainingSlots)) {
+        const uploaded = await uploadImageAssetToFirestore({
+          file,
+          originalName: file.name,
+          ownerId: user.id,
+          kind: 'diary',
+          visibility: visibility === 'public' ? 'public' : 'private',
+        });
+        setImages((prev) => [...prev, uploaded].slice(0, 6));
+      }
+      showToast('Đã thêm hình ảnh vào bài viết.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải ảnh lên.', 'error');
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!title.trim() && !content.trim()) {
+      showToast('Hãy nhập tiêu đề hoặc nội dung trước khi lưu.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await saveDiaryEntry(user, {
+        id: editEntryId,
+        title,
+        content,
+        entryDate,
+        moods,
+        tags,
+        images,
+        visibility,
+      });
+
+      if (!editEntryId) {
+        await deleteCurrentDraft(user.id);
+      }
+
+      if (editEntryId) {
+        showToast('Đã cập nhật bài viết.', 'success');
+      } else {
+        showToast(
+          visibility === 'public'
+            ? 'Bài viết đã được chia sẻ lên Cộng đồng.'
+            : visibility === 'draft'
+              ? 'Đã lưu vào Bản nháp cá nhân.'
+              : 'Đã lưu nhật ký riêng tư.',
+          'success'
+        );
+      }
+
+      setEditEntryId(null);
+      setTitle('');
+      setContent('');
+      setMoods([]);
+      setTags([]);
+      setImages([]);
+      setEntryDate(getTodayIsoDate());
+      setVisibility('public');
+      setDraftSavedAt(null);
+      await loadRecent();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể lưu bài viết.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetEditor = async () => {
+    if (user) {
+      await deleteCurrentDraft(user.id);
+    }
+    setEditEntryId(null);
+    setTitle('');
+    setContent('');
+    setEntryDate(getTodayIsoDate());
+    setMoods([]);
+    setTags([]);
+    setImages([]);
+    setVisibility('public');
+    setDraftSavedAt(null);
+  };
+
+  const handleDeleteCurrent = () => {
+    if (!editEntryId || !user) return;
+    confirmAction({
+      title: 'Xóa bài viết này?',
+      description:
+        'Bài viết và hình ảnh đính kèm sẽ bị xóa vĩnh viễn và không thể hoàn tác.',
+      confirmLabel: 'Xóa bài viết',
+      dangerous: true,
+      onConfirm: async () => {
+        await deleteDiaryEntry(editEntryId, user.id);
+        showToast('Đã xóa bài viết.', 'info');
+        await handleResetEditor();
+        await loadRecent();
+      },
+    });
+  };
+
+  const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
+  const activeVis = VISIBILITY_OPTIONS.find((v) => v.id === visibility) || VISIBILITY_OPTIONS[0];
+  const ActiveVisIcon = activeVis.icon;
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-12 w-64 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+        <div className="h-[460px] rounded-2xl site-paper-sheet border animate-pulse" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      {/* Main Spacious Manuscript Editor */}
+      <form
+        onSubmit={handleSaveEntry}
+        className="lg:col-span-8 site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-9 space-y-5 sm:space-y-6"
+      >
+        {/* Top bar inside editor */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b site-hairline">
+          <div>
+            <h1 className="font-serif-display text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+              {editEntryId ? 'Chỉnh sửa bài viết' : 'Viết nhật ký & chia sẻ'}
+            </h1>
+            <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8] font-mono-nums">
+              {wordCount} từ
+              {draftSavedAt && ` · Đã tự động lưu nháp lúc ${draftSavedAt}`}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('voice')}
+              className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Mic className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <span>Ghi âm giọng nói</span>
+            </button>
+
+            {(editEntryId || title || content) && (
+              <button
+                type="button"
+                onClick={handleResetEditor}
+                className="px-3 py-2 min-h-[40px] rounded-xl border site-hairline text-xs text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Viết trang mới"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Trang mới</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Clean Inline Segmented Visibility Selector */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b site-hairline">
+          <div
+            role="radiogroup"
+            aria-label="Chế độ hiển thị bài viết"
+            className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-xl bg-[#EBF0ED] dark:bg-[#111615] p-1 border site-hairline w-full sm:w-auto sm:self-start"
+          >
+            {VISIBILITY_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const selected = visibility === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setVisibility(opt.id)}
+                  className={`px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    selected
+                      ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                      : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 ${
+                      selected ? 'text-[#1B7A5E] dark:text-[#34B88E]' : ''
+                    }`}
+                  />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
+            <ActiveVisIcon className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />
+            <span>{activeVis.desc}</span>
+          </p>
+        </div>
+
+        {/* Date Picker & Title */}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="diary-date"
+              className="inline-flex items-center gap-2 text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]"
+            >
+              <Calendar className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
+              <span>Ngày viết:</span>
+            </label>
+            <input
+              id="diary-date"
+              type="date"
+              value={entryDate}
+              onChange={(e) => setEntryDate(e.target.value)}
+              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+            />
+          </div>
+
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            placeholder="Tiêu đề cho ngày hôm nay..."
+            aria-label="Tiêu đề nhật ký"
+            className="w-full font-serif-display text-2xl sm:text-3xl font-medium bg-transparent border-0 border-b border-transparent focus:border-[#DCE4DF] dark:focus:border-[#2B3632] pb-2 text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#86948E] focus:outline-none"
+          />
+
+          {!editEntryId && !content.trim() && showPrompts && (
+            <div className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                  Gợi mở nhẹ để bắt đầu viết
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowPrompts(false)}
+                  className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] hover:underline"
+                >
+                  Ẩn gợi ý
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {DIARY_WRITING_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt.title}
+                    type="button"
+                    onClick={() => {
+                      if (!title.trim()) setTitle(prompt.title);
+                      setContent(prompt.starter);
+                      requestAnimationFrame(() => {
+                        const el = contentTextareaRef.current;
+                        if (el) {
+                          el.focus();
+                          const len = prompt.starter.length;
+                          el.setSelectionRange(len, len);
+                        }
+                      });
+                    }}
+                    className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white dark:bg-[#19201E] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] hover:border-[#1B7A5E] dark:hover:border-[#34B88E] transition-colors text-left"
+                  >
+                    {prompt.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <textarea
+            ref={contentTextareaRef}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            rows={12}
+            placeholder="Viết những điều bạn muốn ghi lại hôm nay..."
+            aria-label="Nội dung nhật ký"
+            className="w-full resize-y min-h-[260px] bg-transparent reading-prose text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#86948E] focus:outline-none"
+          />
+        </div>
+
+        {/* Image Gallery Preview */}
+        {images.length > 0 && (
+          <div className="pt-4 border-t site-hairline">
+            <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] mb-3">
+              Hình ảnh đính kèm ({images.length})
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {images.map((img) => (
+                <div
+                  key={img.id}
+                  className="relative group aspect-4/3 rounded-2xl overflow-hidden border site-hairline"
+                >
+                  <ProtectedImage
+                    mediaId={img.id}
+                    alt={img.originalName}
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setImages((prev) => prev.filter((item) => item.id !== img.id))}
+                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                    aria-label="Gỡ hình ảnh"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Attachments & Save Actions */}
+        <div className="pt-5 border-t site-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
+              onChange={handleImageUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploadingImage}
+              onClick={() => fileInputRef.current?.click()}
+              className="flex-1 sm:flex-initial justify-center px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
+            >
+              <ImagePlus className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <span>{uploadingImage ? 'Đang tải ảnh...' : 'Thêm hình ảnh'}</span>
+            </button>
+
+            {editEntryId && (
+              <button
+                type="button"
+                onClick={handleDeleteCurrent}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#F3C4BE] dark:border-[#5C2B2B] text-sm font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Xóa bài</span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full sm:w-auto justify-center px-6 py-2.5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {saving
+                ? 'Đang lưu...'
+                : editEntryId
+                  ? 'Cập nhật bài viết'
+                  : visibility === 'public'
+                    ? 'Đăng bài công khai'
+                    : visibility === 'draft'
+                      ? 'Lưu bản nháp'
+                      : 'Lưu nhật ký riêng tư'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* Right Column: Mood Picker, Tags & Quick Switch */}
+      <aside className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5 sm:gap-6">
+        {/* Multi-select Mood Selector */}
+        <section className="site-paper-sheet rounded-2xl border p-5 sm:p-6">
+          <h2 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+            Cảm xúc hiện tại
+          </h2>
+          <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+            Có thể chọn tối đa 4 cảm xúc.
+          </p>
+
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2">
+            {MOOD_LIST.map((m) => {
+              const selected = moods.includes(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => toggleMood(m.id)}
+                  style={
+                    selected
+                      ? {
+                          borderColor: m.dotColor,
+                          backgroundColor: `color-mix(in srgb, ${m.dotColor} 14%, var(--bg-surface))`,
+                        }
+                      : undefined
+                  }
+                  className={`px-3 py-2.5 min-h-[42px] rounded-xl border text-left text-xs font-medium flex items-center gap-2 transition-all ${
+                    selected
+                      ? 'text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                      : 'bg-[#F6F8F7] dark:bg-[#111615] site-hairline text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                  }`}
+                >
+                  <span className="text-base leading-none shrink-0" aria-hidden="true">
+                    {m.emoji}
+                  </span>
+                  <span className="truncate flex-1">{m.label}</span>
+                  {selected ? (
+                    <Check
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: m.dotColor }}
+                    />
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0 opacity-70"
+                      style={{ backgroundColor: m.dotColor }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Tags */}
+        <section className="site-paper-sheet rounded-2xl border p-5 sm:p-6">
+          <h2 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+            Chủ đề & thẻ phân loại
+          </h2>
+
+          <div className="mt-3 flex gap-2">
+            <input
+              type="text"
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addTag(tagInput);
+                }
+              }}
+              maxLength={32}
+              placeholder="Thêm thẻ mới..."
+              className="flex-1 min-w-0 px-3.5 py-2 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#1B7A5E]"
+            />
+            <button
+              type="button"
+              onClick={() => addTag(tagInput)}
+              className="px-3.5 min-h-[42px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] transition-colors shrink-0"
+              aria-label="Thêm thẻ"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          {tags.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#E6F3EE] dark:bg-[#19332A] text-xs font-medium text-[#1B7A5E] dark:text-[#6AD4AE] inline-flex items-center gap-1.5 hover:bg-[#D5ECE4] dark:hover:bg-[#214539] transition-colors"
+                >
+                  <span>#{tag}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-4 pt-3 border-t site-hairline">
+            <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] mb-2">Gợi ý nhanh:</p>
+            <div className="flex flex-wrap gap-1.5">
+              {SUGGESTED_TAGS.filter((t) => !tags.includes(t)).map((sug) => (
+                <button
+                  key={sug}
+                  type="button"
+                  onClick={() => addTag(sug)}
+                  className="px-2.5 py-1 rounded-lg border site-hairline text-xs text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                >
+                  + {sug}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Quick Edit Recent Entries */}
+        {recentList.length > 0 && (
+          <section className="site-paper-sheet rounded-2xl border p-5 sm:p-6 md:col-span-2 lg:col-span-1">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                Mở nhanh gần đây
+              </h2>
+              <button
+                type="button"
+                onClick={() => navigate('memories')}
+                className="text-xs text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+              >
+                Xem hết
+              </button>
+            </div>
+            <ul className="divide-y site-hairline">
+              {recentList.map((item) => (
+                <li key={item.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditEntryId(item.id)}
+                    className={`text-left min-w-0 flex-1 text-xs font-medium truncate hover:underline ${
+                      editEntryId === item.id
+                        ? 'text-[#1B7A5E] dark:text-[#34B88E]'
+                        : 'text-[#18221E] dark:text-[#EEF3F0]'
+                    }`}
+                  >
+                    {item.title}
+                  </button>
+                  <span className="text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8] shrink-0">
+                    {item.visibility === 'public'
+                      ? 'Công khai'
+                      : item.visibility === 'draft'
+                        ? 'Nháp'
+                        : 'Riêng tư'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </aside>
+    </div>
+  );
+}
