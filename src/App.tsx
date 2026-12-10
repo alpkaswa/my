@@ -1,6 +1,7 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useEffect } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AppProvider, useApp } from './contexts/AppContext';
+import { applyRouteSeoMeta } from './lib/seo';
 import { AuthGateModal } from './components/AuthGate';
 import { AvatarCropModal } from './components/AvatarCropModal';
 import { ReadingSettingsPanel } from './components/ReadingSettingsPanel';
@@ -43,6 +44,10 @@ const SanctuaryFooter = memo(function SanctuaryFooter({
 
 function SanctuaryShell() {
   const { authLoading, currentPage, branding, appearance } = useApp();
+
+  useEffect(() => {
+    applyRouteSeoMeta(currentPage, branding.siteName);
+  }, [currentPage, branding.siteName]);
 
   const handlePageExitComplete = useCallback(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });

@@ -458,8 +458,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAppearance(res.appearance);
       setBranding(res.branding);
       setHasAdmin(res.hasAdmin);
-      const siteTitle = res.branding.siteName?.trim() || 'Góc Riêng';
-      document.title = `${siteTitle} – My Private Space`;
     } catch (err) {
       if (opts?.throwOnError) throw err;
     }
@@ -631,7 +629,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
       (nextBranding) => {
         setBranding(nextBranding);
-        document.title = `${nextBranding.siteName} – My Private Space`;
         setSiteVersion((v) => v + 1);
       },
       () => {

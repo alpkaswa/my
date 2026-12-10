@@ -118,6 +118,7 @@ interface StaticEditorialImageProps {
   alt: string;
   className?: string;
   fallbackTitle?: string;
+  loading?: 'lazy' | 'eager';
 }
 
 export function StaticEditorialImage({
@@ -125,9 +126,15 @@ export function StaticEditorialImage({
   alt,
   className = '',
   fallbackTitle = 'Góc Riêng',
+  loading,
 }: StaticEditorialImageProps) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setLoaded(false);
+  }, [src]);
 
   if (failed) {
     return (
@@ -143,6 +150,7 @@ export function StaticEditorialImage({
     <img
       src={src}
       alt={alt}
+      loading={loading}
       referrerPolicy="no-referrer"
       decoding="async"
       onLoad={() => setLoaded(true)}

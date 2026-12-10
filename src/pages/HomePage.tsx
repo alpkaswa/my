@@ -25,6 +25,7 @@ import {
 } from '../shared/moods';
 import { isLikelyTestNoiseEntry } from '../shared/contentFilter';
 import { PublicMediaImage, StaticEditorialImage, UserAvatar } from '../components/AuthMedia';
+import { ChillGallerySection } from '../components/ChillGallerySection';
 import { RefreshButton } from '../components/RefreshButton';
 
 function getCalmSalutation(hour: number): string {
@@ -678,6 +679,9 @@ export function HomePage() {
           </button>
         </section>
       )}
+
+      {/* Pinterest-Style Chill Gallery */}
+      <ChillGallerySection hasCustomBg={hasCustomBg} />
     </div>
   );
 }
