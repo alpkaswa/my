@@ -64,23 +64,11 @@ const KNOWN_NOISE_TOKENS = new Set([
   't',
   'x',
   'z',
-  '1',
-  '12',
-  '123',
-  '1234',
-  'ab',
-  'abc',
-  'abcd',
   'asd',
   'asdf',
   'qwe',
   'qwer',
   'zxc',
-  'test',
-  'testing',
-  'demo',
-  'alo',
-  'alooo',
 ]);
 
 function isSingleGarbageToken(raw: string): boolean {
@@ -91,8 +79,8 @@ function isSingleGarbageToken(raw: string): boolean {
   // Repeated single Latin character or digit (e.g. "ssss", "aaaa", "1111")
   if (/^([a-z0-9])\1{1,12}$/i.test(clean)) return true;
 
-  // 1-2 ASCII letters without spaces or diacritics (e.g. "ss", "aa", "k")
-  if (/^[a-z0-9]{1,2}$/i.test(clean)) return true;
+  // Single isolated ASCII letter (e.g. "k", "s", "a")
+  if (/^[a-z]$/i.test(clean)) return true;
 
   return false;
 }

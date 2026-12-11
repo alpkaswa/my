@@ -8,9 +8,9 @@
     --bg-muted: #EBF0ED;
     --text-primary: #18221E;
     --text-secondary: #52605A;
-    --accent-sage: #2DA37E;
-    --accent-sage-deep: #1B7A5E;
-    --btn-bg: #1B7A5E;
+    --accent-sage: #5D9883;
+    --accent-sage-deep: #4C7E6D;
+    --btn-bg: #4C7E6D;
     --accent-taupe: #6E7D76;
     --border-hairline: #DCE4DF;
     --site-font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
@@ -26,9 +26,9 @@
     --bg-muted: #222B28;
     --text-primary: #EEF3F0;
     --text-secondary: #9EB0A8;
-    --accent-sage: #34B88E;
-    --accent-sage-deep: #34B88E;
-    --btn-bg: #1E8768;
+    --accent-sage: #62B89A;
+    --accent-sage-deep: #62B89A;
+    --btn-bg: #427362;
     --accent-taupe: #7F9189;
     --border-hairline: #2B3632;
   }
@@ -139,13 +139,13 @@
 .site-btn-primary {
   background-color: var(--btn-bg);
   color: #FFFFFF;
-  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), filter 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, filter 0.16s ease, opacity 0.15s ease, box-shadow 0.16s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .site-btn-primary:hover:not(:disabled) {
-    filter: brightness(0.92);
-    box-shadow: 0 4px 12px color-mix(in srgb, var(--btn-bg) 28%, transparent);
+    filter: brightness(0.95);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--btn-bg) 22%, transparent);
   }
 }
 
@@ -178,7 +178,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(27, 122, 94, 0.6);
+  background: rgba(76, 126, 109, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -46,7 +46,15 @@ function getNotificationMessage(n: AppNotification): string {
   return 'đã thích bài viết của bạn';
 }
 
-export function NotificationBell({ compact = false }: { compact?: boolean }) {
+export function NotificationBell({
+  compact = false,
+  onOpenChange,
+  externalCloseKey = 0,
+}: {
+  compact?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  externalCloseKey?: number;
+}) {
   const {
     user,
     notifications,
@@ -60,6 +68,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
     openCommunityPost,
     navigate,
     showToast,
+    readingPanelOpen,
   } = useApp();
 
   const [open, setOpen] = useState(false);
@@ -68,6 +77,18 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useBodyScrollLock(compact && open);
+
+  useEffect(() => {
+    if (readingPanelOpen && open) {
+      setOpen(false);
+    }
+  }, [open, readingPanelOpen]);
+
+  useEffect(() => {
+    if (externalCloseKey > 0) {
+      setOpen(false);
+    }
+  }, [externalCloseKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,6 +153,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
         onClick={() => {
           const next = !open;
           setOpen(next);
+          onOpenChange?.(next);
           if (next) {
             setShowSettings(false);
             refreshNotifications();
@@ -148,7 +170,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
         {unreadNotificationCount > 0 && (
           <>
             <span
-              className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E05A47] text-white text-[10px] font-semibold font-mono-nums flex items-center justify-center shadow-xs"
+              className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C9685D] text-white text-[10px] font-semibold font-mono-nums flex items-center justify-center shadow-xs"
               aria-hidden="true"
             >
               {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
@@ -184,7 +206,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                     {showSettings ? 'Cài đặt thông báo' : 'Thông báo'}
                   </h2>
                   {!showSettings && unreadNotificationCount > 0 && (
-                    <span className="text-xs font-mono-nums text-[#E05A47] dark:text-[#F07167] whitespace-nowrap">
+                    <span className="text-xs font-mono-nums text-[#B55654] dark:text-[#E58E87] whitespace-nowrap">
                       · {unreadNotificationCount} mới
                     </span>
                   )}
@@ -203,7 +225,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                     <button
                       type="button"
                       onClick={() => markAllNotificationsRead()}
-                      className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] inline-flex items-center gap-1 whitespace-nowrap"
+                      className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <CheckCheck className="w-3.5 h-3.5" />
                       <span>Đọc tất cả</span>
@@ -291,7 +313,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                           disabled={disabled}
                           checked={checked}
                           onChange={() => togglePref(item.key)}
-                          className="w-4 h-4 accent-[#1B7A5E] shrink-0"
+                          className="w-4 h-4 accent-[#4C7E6D] shrink-0"
                         />
                       </label>
                     );
@@ -383,8 +405,8 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                               <span
                                 className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-white dark:border-[#19201E] flex items-center justify-center ${
                                   isBookmark || isComment
-                                    ? 'bg-[#1B7A5E] text-white'
-                                    : 'bg-[#E05A47] text-white'
+                                    ? 'bg-[#4C7E6D] text-white'
+                                    : 'bg-[#C9685D] text-white'
                                 }`}
                                 aria-hidden="true"
                               >
@@ -427,7 +449,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                                 <span className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
                                   {!n.isRead && (
                                     <span
-                                      className="w-1.5 h-1.5 rounded-full bg-[#E05A47]"
+                                      className="w-1.5 h-1.5 rounded-full bg-[#C9685D]"
                                       aria-label="Chưa đọc"
                                     />
                                   )}
@@ -439,7 +461,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                                     <button
                                       type="button"
                                       onClick={() => handleOpenNotification(n)}
-                                      className="px-2 py-1 rounded-md text-[11px] font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
+                                      className="px-2 py-1 rounded-md text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
                                     >
                                       {n.type === 'comment_like' || n.type === 'comment'
                                         ? 'Xem bình luận'
@@ -462,7 +484,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
                                   <button
                                     type="button"
                                     onClick={() => deleteNotification(n.id)}
-                                    className="p-1.5 rounded-md text-[#6E7D76] dark:text-[#9EB0A8] hover:text-[#D14343] dark:hover:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020]"
+                                    className="p-1.5 rounded-md text-[#6E7D76] dark:text-[#9EB0A8] hover:text-[#B55654] dark:hover:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020]"
                                     aria-label="Xóa thông báo"
                                     title="Xóa thông báo"
                                   >

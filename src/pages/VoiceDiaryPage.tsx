@@ -17,6 +17,7 @@ import {
   formatVietnameseDateFull,
   getTodayIsoDate,
 } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { fetchChunkedAudioBlobUrl } from '../lib/firebaseMedia';
 import {
   createVoiceRecording,
@@ -60,6 +61,7 @@ function VoiceAudioPlayer({
   mimeType: string;
   duration: number;
 }) {
+  const { showToast } = useApp();
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [total, setTotal] = useState(duration);
@@ -67,8 +69,14 @@ function VoiceAudioPlayer({
   const loadedUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const audio = audioRef.current;
     return () => {
-      if (audioRef.current) audioRef.current.pause();
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      }
+      loadedUrlRef.current = null;
     };
   }, []);
 
@@ -93,8 +101,9 @@ function VoiceAudioPlayer({
       }
       await audio.play();
       setPlaying(true);
-    } catch {
+    } catch (err) {
       setPlaying(false);
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể phát lại bản ghi âm.'), 'error');
     }
   };
 
@@ -133,7 +142,7 @@ function VoiceAudioPlayer({
             setCurrent(val);
             if (audioRef.current) audioRef.current.currentTime = val;
           }}
-          className="w-full accent-[#1B7A5E] cursor-pointer"
+          className="w-full accent-[#4C7E6D] cursor-pointer"
           aria-label="Tiến trình phát ghi âm"
         />
       </div>
@@ -145,7 +154,7 @@ function VoiceAudioPlayer({
 }
 
 export function VoiceDiaryPage() {
-  const { user, showToast, confirmAction } = useApp();
+  const { user, bumpCommunityVersion, showToast, confirmAction } = useApp();
 
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused' | 'review'>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -167,6 +176,7 @@ export function VoiceDiaryPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editTranscript, setEditTranscript] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -195,8 +205,11 @@ export function VoiceDiaryPage() {
     try {
       const list = await fetchMyVoiceRecordings(user.id);
       setRecordings(list);
-    } catch {
-      // ignore
+    } catch (err) {
+      showToast(
+        getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách bản ghi âm.'),
+        'error'
+      );
     } finally {
       setLoadingList(false);
     }
@@ -207,6 +220,19 @@ export function VoiceDiaryPage() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      const mr = mediaRecorderRef.current;
+      if (mr) {
+        mr.onstop = null;
+        mr.ondataavailable = null;
+        if (mr.state !== 'inactive') {
+          try {
+            mr.stop();
+          } catch {
+            // ignore
+          }
+        }
+        mediaRecorderRef.current = null;
+      }
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
       if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
         audioCtxRef.current.close().catch(() => undefined);
@@ -255,12 +281,17 @@ export function VoiceDiaryPage() {
         const gap = 4;
         const barWidth = (w - gap * (bars - 1)) / bars;
 
+        const accentCol =
+          getComputedStyle(document.documentElement)
+            .getPropertyValue('--accent-sage-deep')
+            .trim() || '#4C7E6D';
+
         for (let i = 0; i < bars; i += 1) {
           const val = recStateRef.current === 'paused' ? 8 : dataArray[i % bufferLength] || 10;
           const barHeight = Math.max(6, (val / 255) * (h - 12));
           const x = i * (barWidth + gap);
           const y = (h - barHeight) / 2;
-          c2d.fillStyle = recStateRef.current === 'paused' ? '#6E7D76' : '#1B7A5E';
+          c2d.fillStyle = recStateRef.current === 'paused' ? '#7E8D86' : accentCol;
           c2d.beginPath();
           c2d.roundRect(x, y, barWidth, barHeight, 4);
           c2d.fill();
@@ -472,6 +503,9 @@ export function VoiceDiaryPage() {
         saveAsDiary: saveToDiary,
       });
 
+      if (saveToDiary) {
+        bumpCommunityVersion();
+      }
       showToast(
         saveToDiary
           ? 'Đã lưu bản ghi âm và thêm vào nhật ký.'
@@ -488,9 +522,15 @@ export function VoiceDiaryPage() {
   };
 
   const handleUpdateRecording = async (id: string) => {
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) {
+      showToast('Vui lòng nhập tiêu đề bản ghi.', 'error');
+      return;
+    }
+    setSavingEdit(true);
     try {
       const updated = await updateVoiceRecording(id, {
-        title: editTitle,
+        title: trimmedTitle,
         transcript: editTranscript,
       });
       setRecordings((prev) => prev.map((r) => (r.id === id ? updated : r)));
@@ -498,6 +538,8 @@ export function VoiceDiaryPage() {
       showToast('Đã cập nhật nội dung ghi âm.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể cập nhật.', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -543,7 +585,7 @@ export function VoiceDiaryPage() {
           {micPermissionMsg && (
             <div
               role="alert"
-              className="mb-5 px-4 py-3 rounded-xl bg-[#FEF2F1] dark:bg-[#3A2020] border border-[#F3C4BE] dark:border-[#5C2B2B] text-sm text-[#D14343] dark:text-[#F07167]"
+              className="mb-5 px-4 py-3 rounded-xl bg-[#FDF5F4] dark:bg-[#332020] border border-[#ECCAC7] dark:border-[#543130] text-sm text-[#B55654] dark:text-[#E58E87]"
             >
               {micPermissionMsg}
             </div>
@@ -558,8 +600,8 @@ export function VoiceDiaryPage() {
             <div className="mt-2 text-xs text-[#52605A] dark:text-[#9EB0A8] flex items-center gap-2">
               {recState === 'recording' && (
                 <>
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#E05A47] animate-pulse" />
-                  <span className="font-medium text-[#E05A47] dark:text-[#F07167]">Đang ghi âm...</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#C9685D] animate-pulse" />
+                  <span className="font-medium text-[#B55654] dark:text-[#E58E87]">Đang ghi âm...</span>
                 </>
               )}
               {recState === 'paused' && <span>Đã tạm dừng ghi âm</span>}
@@ -605,7 +647,7 @@ export function VoiceDiaryPage() {
                   <button
                     type="button"
                     onClick={handleStopRecording}
-                    className="px-5 py-3 min-h-[46px] rounded-xl bg-[#D14343] hover:bg-[#B83535] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                    className="px-5 py-3 min-h-[46px] rounded-xl bg-[#B55654] hover:bg-[#A54B49] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <Square className="w-4 h-4" />
                     <span>Kết thúc ghi âm</span>
@@ -626,7 +668,7 @@ export function VoiceDiaryPage() {
                   <button
                     type="button"
                     onClick={handleStopRecording}
-                    className="px-5 py-3 min-h-[46px] rounded-xl bg-[#D14343] hover:bg-[#B83535] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                    className="px-5 py-3 min-h-[46px] rounded-xl bg-[#B55654] hover:bg-[#A54B49] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <Square className="w-4 h-4" />
                     <span>Kết thúc ghi âm</span>
@@ -658,7 +700,7 @@ export function VoiceDiaryPage() {
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={180}
                   placeholder={`Ghi âm ngày ${getTodayIsoDate()}`}
-                  className="w-full px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+                  className="w-full px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
                 />
               </div>
 
@@ -674,7 +716,7 @@ export function VoiceDiaryPage() {
                     setTranscript(e.target.value);
                   }}
                   placeholder="Văn bản giọng nói hoặc ghi chú của bạn sẽ hiển thị tại đây..."
-                  className="w-full px-4 py-3 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm leading-relaxed text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+                  className="w-full px-4 py-3 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm leading-relaxed text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
                 />
               </div>
 
@@ -729,7 +771,7 @@ export function VoiceDiaryPage() {
                         type="checkbox"
                         checked={saveToDiary}
                         onChange={(e) => setSaveToDiary(e.target.checked)}
-                        className="w-4 h-4 accent-[#1B7A5E] rounded"
+                        className="w-4 h-4 accent-[#4C7E6D] rounded"
                       />
                       <span>Lưu kèm thành một trang nhật ký</span>
                     </label>
@@ -771,7 +813,7 @@ export function VoiceDiaryPage() {
               {recordings.length} bản ghi âm riêng tư
             </p>
           </div>
-          <Volume2 className="w-5 h-5 text-[#1B7A5E] dark:text-[#34B88E]" />
+          <Volume2 className="w-5 h-5 text-[#4C7E6D] dark:text-[#62B89A]" />
         </div>
 
         {loadingList ? (
@@ -824,14 +866,25 @@ export function VoiceDiaryPage() {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isEditing ? (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateRecording(rec.id)}
-                          className="px-3 py-2 min-h-[38px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Lưu</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => handleUpdateRecording(rec.id)}
+                            className="px-3 py-2 min-h-[38px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1 disabled:opacity-60"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{savingEdit ? 'Đang lưu...' : 'Lưu'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => setEditingId(null)}
+                            className="px-3 py-2 min-h-[38px] rounded-xl border site-hairline text-xs text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                          >
+                            Hủy
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
@@ -849,7 +902,7 @@ export function VoiceDiaryPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteRecording(rec)}
-                        className="p-2 min-w-[40px] min-h-[40px] rounded-xl text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] flex items-center justify-center transition-colors"
+                        className="p-2 min-w-[40px] min-h-[40px] rounded-xl text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] flex items-center justify-center transition-colors"
                         aria-label="Xóa bản ghi âm"
                       >
                         <Trash2 className="w-4 h-4" />

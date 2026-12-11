@@ -90,7 +90,7 @@ export function ReadingSettingsPanel() {
                   onClick={() => guestTheme === 'dark' && toggleGuestOrUserTheme()}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                     guestTheme === 'light'
-                      ? 'border-[#1B7A5E] bg-[#EBF0ED]/70 text-[#18221E]'
+                      ? 'border-[#4C7E6D] bg-[#EAF2EE]/75 text-[#18221E]'
                       : 'border-[#2B3632] text-[#9EB0A8]'
                   }`}
                 >
@@ -102,7 +102,7 @@ export function ReadingSettingsPanel() {
                   onClick={() => guestTheme === 'light' && toggleGuestOrUserTheme()}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                     guestTheme === 'dark'
-                      ? 'border-[#34B88E] bg-[#111615] text-[#EEF3F0]'
+                      ? 'border-[#62B89A] bg-[#111615] text-[#EEF3F0]'
                       : 'border-[#DCE4DF] text-[#52605A]'
                   }`}
                 >
@@ -126,7 +126,7 @@ export function ReadingSettingsPanel() {
                     style={{ fontFamily: f.css }}
                     className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-sm transition-colors ${
                       readingPrefs.fontFamily === f.id
-                        ? 'border-[#1B7A5E] dark:border-[#34B88E] bg-[#EBF0ED]/70 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] font-medium'
+                        ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/75 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] font-medium'
                         : 'border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28]/60'
                     }`}
                   >
@@ -193,7 +193,7 @@ export function ReadingSettingsPanel() {
                     onClick={() => updateReadingPrefs({ ...readingPrefs, lineHeight: opt.val })}
                     className={`py-2 px-2 rounded-xl border text-xs font-medium transition-colors ${
                       readingPrefs.lineHeight === opt.val
-                        ? 'border-[#1B7A5E] dark:border-[#34B88E] bg-[#EBF0ED]/70 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
+                        ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/75 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
                         : 'border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8]'
                     }`}
                   >
@@ -220,7 +220,7 @@ export function ReadingSettingsPanel() {
                     onClick={() => updateReadingPrefs({ ...readingPrefs, maxWidth: opt.id })}
                     className={`py-2 px-2 rounded-xl border text-xs font-medium transition-colors ${
                       readingPrefs.maxWidth === opt.id
-                        ? 'border-[#1B7A5E] dark:border-[#34B88E] bg-[#EBF0ED]/70 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
+                        ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/75 dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
                         : 'border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8]'
                     }`}
                   >
@@ -233,7 +233,7 @@ export function ReadingSettingsPanel() {
             {/* Easy Reading Mode */}
             <label className="flex items-center justify-between p-3.5 rounded-2xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] cursor-pointer">
               <div className="flex items-center gap-2.5">
-                <Eye className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                <Eye className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                 <div>
                   <p className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0]">
                     Chế độ chữ dễ đọc
@@ -249,7 +249,7 @@ export function ReadingSettingsPanel() {
                 onChange={(e) =>
                   updateReadingPrefs({ ...readingPrefs, readableMode: e.target.checked })
                 }
-                className="w-4 h-4 accent-[#1B7A5E]"
+                className="w-4 h-4 accent-[#4C7E6D]"
               />
             </label>
 

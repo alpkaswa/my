@@ -114,6 +114,7 @@ export function TopNavAndMiniPlayer() {
     openAuthModal,
     openAvatarModal,
     logout,
+    readingPanelOpen,
     setReadingPanelOpen,
     siteTracks,
     sitePlaylists,
@@ -149,6 +150,7 @@ export function TopNavAndMiniPlayer() {
   const [mobilePlayerOpen, setMobilePlayerOpen] = useState(false);
   const [ambientPanelOpen, setAmbientPanelOpen] = useState(false);
   const [mobileAmbientOpen, setMobileAmbientOpen] = useState(false);
+  const [notifCloseKey, setNotifCloseKey] = useState(0);
   const [playerCollapsed, setPlayerCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gocrieng_player_collapsed') === '1';
@@ -203,7 +205,17 @@ export function TopNavAndMiniPlayer() {
     setAmbientPanelOpen(false);
     setMobilePlayerOpen(false);
     setMobileAmbientOpen(false);
+    setNotifCloseKey((k) => k + 1);
   }, [currentPage]);
+
+  useEffect(() => {
+    if (!readingPanelOpen) return;
+    setAccountMenuOpen(false);
+    setPlaylistOpen(false);
+    setAmbientPanelOpen(false);
+    setMobilePlayerOpen(false);
+    setMobileAmbientOpen(false);
+  }, [readingPanelOpen]);
 
   useEffect(() => {
     if (
@@ -388,7 +400,7 @@ export function TopNavAndMiniPlayer() {
                         }}
                         className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
-                        <Box className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                        <Box className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                         <span>Khu Vườn An Yên 3D</span>
                       </button>
                       <button
@@ -422,7 +434,7 @@ export function TopNavAndMiniPlayer() {
                             setAccountMenuOpen(false);
                             navigate('admin');
                           }}
-                          className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
+                          className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
                         >
                           <ShieldCheck className="w-4 h-4" />
                           <span>Quản trị website (Admin)</span>
@@ -434,7 +446,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           logout();
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
+                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
                       >
                         <LogOut className="w-4 h-4" />
                         <span>Đăng xuất</span>
@@ -480,7 +492,7 @@ export function TopNavAndMiniPlayer() {
           <button
             type="button"
             onClick={() => navigate('sanctuary3d')}
-            className="min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl text-[#1B7A5E] dark:text-[#34B88E] active:scale-95 transition-transform"
+            className="min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl text-[#4C7E6D] dark:text-[#62B89A] active:scale-95 transition-transform"
             aria-label="Không gian 3D"
             title="Khu Vườn An Yên 3D"
           >
@@ -499,11 +511,12 @@ export function TopNavAndMiniPlayer() {
             onClick={() => {
               setMobilePlayerOpen(false);
               setPlaylistOpen(false);
+              setNotifCloseKey((k) => k + 1);
               setMobileAmbientOpen((v) => !v);
             }}
             className={`relative min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl ${
               ambientIsPlaying
-                ? 'text-[#1B7A5E] dark:text-[#34B88E]'
+                ? 'text-[#4C7E6D] dark:text-[#62B89A]'
                 : 'text-[#52605A] dark:text-[#9EB0A8]'
             }`}
             aria-label="Nhạc nền riêng"
@@ -511,7 +524,7 @@ export function TopNavAndMiniPlayer() {
           >
             <AudioLines className="w-[18px] h-[18px]" />
             {ambientIsPlaying && (
-              <span className="absolute top-2.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#1B7A5E] dark:bg-[#34B88E]" />
+              <span className="absolute top-2.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" />
             )}
           </button>
           <button
@@ -519,19 +532,34 @@ export function TopNavAndMiniPlayer() {
             onClick={() => {
               setMobileAmbientOpen(false);
               setAmbientPanelOpen(false);
+              setNotifCloseKey((k) => k + 1);
               setMobilePlayerOpen((v) => !v);
             }}
             className={`relative min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl ${
-              isPlaying ? 'text-[#1B7A5E] dark:text-[#34B88E]' : 'text-[#52605A] dark:text-[#9EB0A8]'
+              isPlaying ? 'text-[#4C7E6D] dark:text-[#62B89A]' : 'text-[#52605A] dark:text-[#9EB0A8]'
             }`}
             aria-label="Trình phát nhạc"
           >
             <Music className="w-[18px] h-[18px]" />
             {isPlaying && (
-              <span className="absolute top-2.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#1B7A5E] dark:bg-[#34B88E]" />
+              <span className="absolute top-2.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" />
             )}
           </button>
-          {user && <NotificationBell compact />}
+          {user && (
+            <NotificationBell
+              compact
+              externalCloseKey={notifCloseKey}
+              onOpenChange={(isOpen) => {
+                if (isOpen) {
+                  setMobilePlayerOpen(false);
+                  setMobileAmbientOpen(false);
+                  setPlaylistOpen(false);
+                  setAmbientPanelOpen(false);
+                  setAccountMenuOpen(false);
+                }
+              }}
+            />
+          )}
           {user ? (
             <button
               type="button"
@@ -576,7 +604,7 @@ export function TopNavAndMiniPlayer() {
               onClick={() => navigate(item.id)}
               className={`relative flex flex-col items-center justify-center py-1.5 min-h-[50px] transition-colors active:scale-95 ${
                 active
-                  ? 'text-[#1B7A5E] dark:text-[#34B88E] font-semibold'
+                  ? 'text-[#4C7E6D] dark:text-[#62B89A] font-semibold'
                   : 'text-[#52605A] dark:text-[#9EB0A8]'
               }`}
             >
@@ -713,7 +741,7 @@ export function TopNavAndMiniPlayer() {
                                       className="w-full h-full object-cover"
                                     />
                                   ) : (
-                                    <Music className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+                                    <Music className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
                                   )}
                                 </span>
                                 <div className="min-w-0 flex-1">
@@ -724,7 +752,7 @@ export function TopNavAndMiniPlayer() {
                                     {tr.artist}
                                   </p>
                                 </div>
-                                <span className={`text-[11px] font-mono-nums ${active && isPlaying ? 'text-[#1B7A5E] dark:text-[#34B88E] font-medium' : 'text-[#52605A] dark:text-[#9EB0A8]'}`}>
+                                <span className={`text-[11px] font-mono-nums ${active && isPlaying ? 'text-[#4C7E6D] dark:text-[#62B89A] font-medium' : 'text-[#52605A] dark:text-[#9EB0A8]'}`}>
                                   {active && isPlaying ? 'Đang phát' : formatDuration(tr.durationSeconds)}
                                 </span>
                               </button>
@@ -766,7 +794,7 @@ export function TopNavAndMiniPlayer() {
                   >
                     <p className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate flex items-center gap-1.5">
                       {isPlaying && (
-                        <Volume2 className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />
+                        <Volume2 className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
                       )}
                       <span className="truncate">{currentTrack ? currentTrack.title : 'Thư viện nhạc'}</span>
                     </p>
@@ -814,7 +842,7 @@ export function TopNavAndMiniPlayer() {
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <Music className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                          <Music className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -886,7 +914,7 @@ export function TopNavAndMiniPlayer() {
                       onClick={toggleShuffle}
                       className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
                         isShuffle
-                          ? 'text-[#1B7A5E] dark:text-[#34B88E]'
+                          ? 'text-[#4C7E6D] dark:text-[#62B89A]'
                           : 'text-[#52605A] dark:text-[#9EB0A8]'
                       }`}
                       aria-label="Phát ngẫu nhiên"
@@ -926,7 +954,7 @@ export function TopNavAndMiniPlayer() {
                       onClick={cycleRepeatMode}
                       className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
                         repeatMode !== 'off'
-                          ? 'text-[#1B7A5E] dark:text-[#34B88E]'
+                          ? 'text-[#4C7E6D] dark:text-[#62B89A]'
                           : 'text-[#52605A] dark:text-[#9EB0A8]'
                       }`}
                       aria-label="Chế độ lặp"
@@ -1066,9 +1094,9 @@ export function TopNavAndMiniPlayer() {
                               >
                                 <span className="w-7 h-7 rounded-lg bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
                                   {active && ambientIsPlaying ? (
-                                    <Pause className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+                                    <Pause className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
                                   ) : (
-                                    <Play className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E] ml-0.5" />
+                                    <Play className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] ml-0.5" />
                                   )}
                                 </span>
                                 <span className="min-w-0 flex-1 text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate">
@@ -1077,7 +1105,7 @@ export function TopNavAndMiniPlayer() {
                                 <span
                                   className={`text-[11px] font-mono-nums shrink-0 ${
                                     active && ambientIsPlaying
-                                      ? 'text-[#1B7A5E] dark:text-[#34B88E] font-medium'
+                                      ? 'text-[#4C7E6D] dark:text-[#62B89A] font-medium'
                                       : 'text-[#52605A] dark:text-[#9EB0A8]'
                                   }`}
                                 >
@@ -1160,7 +1188,7 @@ export function TopNavAndMiniPlayer() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="w-8 h-8 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center text-[#1B7A5E] dark:text-[#34B88E]">
+                      <span className="w-8 h-8 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center text-[#4C7E6D] dark:text-[#62B89A]">
                         <AudioLines className="w-4 h-4" />
                       </span>
                       <div className="min-w-0 flex-1">

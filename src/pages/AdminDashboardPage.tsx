@@ -33,6 +33,7 @@ import {
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatDuration } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { uploadImageAssetToFirestore } from '../lib/firebaseMedia';
 import {
   adminCreatePlaylist,
@@ -128,6 +129,7 @@ export function AdminDashboardPage() {
     refreshSiteMusic,
     refreshAmbientMusic,
     communityVersion,
+    bumpCommunityVersion,
     musicVersion,
     profileVersion,
     showToast,
@@ -140,6 +142,8 @@ export function AdminDashboardPage() {
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [recentLogs, setRecentLogs] = useState<AdminLogRow[]>([]);
   const [logsExpanded, setLogsExpanded] = useState(false);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   // Users
   const [userSearch, setUserSearch] = useState('');
@@ -151,11 +155,14 @@ export function AdminDashboardPage() {
   const [postsList, setPostsList] = useState<AdminPostRow[]>([]);
   const [commentsList, setCommentsList] = useState<AdminCommentRow[]>([]);
   const [reportsList, setReportsList] = useState<AdminReportRow[]>([]);
+  const [moderationLoading, setModerationLoading] = useState(false);
+  const [moderationError, setModerationError] = useState<string | null>(null);
   const [editingPost, setEditingPost] = useState<AdminPostRow | null>(null);
   const [editingFullEntry, setEditingFullEntry] = useState<DiaryEntry | null>(null);
   const [editPostTitle, setEditPostTitle] = useState('');
   const [editPostContent, setEditPostContent] = useState('');
   const [editPostVis, setEditPostVis] = useState<'public' | 'private' | 'draft'>('public');
+  const [loadingEditEntry, setLoadingEditEntry] = useState(false);
   const [savingPostEdit, setSavingPostEdit] = useState(false);
 
   useBodyScrollLock(Boolean(editingPost));
@@ -246,13 +253,19 @@ export function AdminDashboardPage() {
   const loadOverview = useCallback(
     async (options?: { throwOnError?: boolean }) => {
       if (!user?.id) return;
+      setOverviewLoading(true);
+      setOverviewError(null);
       try {
         const res = await fetchAdminOverview(user.id);
         setStats(res.stats);
         setRecentLogs(res.recentLogs);
       } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải thống kê quản trị.');
+        setOverviewError(msg);
         if (options?.throwOnError) throw err;
-        showToast(err instanceof Error ? err.message : 'Không thể tải thống kê.', 'error');
+        showToast(msg, 'error');
+      } finally {
+        setOverviewLoading(false);
       }
     },
     [showToast, user?.id]
@@ -264,15 +277,19 @@ export function AdminDashboardPage() {
         const users = await fetchAdminUsers(userSearch);
         setUsersList(users);
       } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách thành viên.');
         if (options?.throwOnError) throw err;
+        showToast(msg, 'error');
       }
     },
-    [userSearch]
+    [showToast, userSearch]
   );
 
   const loadModeration = useCallback(
     async (options?: { throwOnError?: boolean }) => {
       if (!user?.id) return;
+      setModerationLoading(true);
+      setModerationError(null);
       try {
         const res = await fetchAdminModerationData(user.id, {
           search: postSearch,
@@ -291,34 +308,49 @@ export function AdminDashboardPage() {
         setCommentsList(res.comments);
         setReportsList(res.reports);
       } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải dữ liệu kiểm duyệt bài viết.');
+        setModerationError(msg);
         if (options?.throwOnError) throw err;
+        showToast(msg, 'error');
+      } finally {
+        setModerationLoading(false);
       }
     },
-    [postSearch, postVisFilter, user?.id]
+    [postSearch, postVisFilter, showToast, user?.id]
   );
 
-  const loadMusic = useCallback(async (options?: { throwOnError?: boolean }) => {
-    try {
-      const [res, ambientRes] = await Promise.all([
-        adminLoadMusicLibrary(),
-        adminLoadAmbientTracks(),
-      ]);
-      setPlaylists(res.playlists);
-      setMusicTracks(res.tracks);
-      setAmbientTracksList(ambientRes);
-    } catch (err) {
-      if (options?.throwOnError) throw err;
-    }
-  }, []);
+  const loadMusic = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      try {
+        const [res, ambientRes] = await Promise.all([
+          adminLoadMusicLibrary(),
+          adminLoadAmbientTracks(),
+        ]);
+        setPlaylists(res.playlists);
+        setMusicTracks(res.tracks);
+        setAmbientTracksList(ambientRes);
+      } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải thư viện nhạc.');
+        if (options?.throwOnError) throw err;
+        showToast(msg, 'error');
+      }
+    },
+    [showToast]
+  );
 
-  const loadLogs = useCallback(async (options?: { throwOnError?: boolean }) => {
-    try {
-      const logs = await adminFetchSystemLogs();
-      setAllLogs(logs);
-    } catch (err) {
-      if (options?.throwOnError) throw err;
-    }
-  }, []);
+  const loadLogs = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      try {
+        const logs = await adminFetchSystemLogs();
+        setAllLogs(logs);
+      } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải nhật ký hệ thống.');
+        if (options?.throwOnError) throw err;
+        showToast(msg, 'error');
+      }
+    },
+    [showToast]
+  );
 
   const handleRefreshAdmin = useCallback(async () => {
     const tasks: Promise<unknown>[] = [
@@ -345,20 +377,21 @@ export function AdminDashboardPage() {
   ]);
 
   useEffect(() => {
-    if (tab === 'overview') loadOverview();
-    if (tab === 'users') loadUsers();
-    if (tab === 'moderation') loadModeration();
-    if (tab === 'music') loadMusic();
-    if (tab === 'system') loadLogs();
+    if (tab === 'overview') void loadOverview();
+    if (tab === 'users') void loadUsers();
+    if (tab === 'moderation') void loadModeration();
+    if (tab === 'music') void loadMusic();
+    if (tab === 'system') void loadLogs();
   }, [tab, loadOverview, loadUsers, loadModeration, loadMusic, loadLogs]);
 
   useEffect(() => {
     if (communityVersion === 0 && musicVersion === 0 && profileVersion === 0) return;
-    if (tab === 'overview') loadOverview();
-    if (tab === 'users') loadUsers();
-    if (tab === 'moderation') loadModeration();
-    if (tab === 'music') loadMusic();
-  }, [communityVersion, musicVersion, profileVersion, tab, loadOverview, loadUsers, loadModeration, loadMusic]);
+    if (tab === 'overview') void loadOverview();
+    if (tab === 'users') void loadUsers();
+    if (tab === 'moderation') void loadModeration();
+    if (tab === 'music') void loadMusic();
+    if (tab === 'system') void loadLogs();
+  }, [communityVersion, musicVersion, profileVersion, tab, loadOverview, loadUsers, loadModeration, loadMusic, loadLogs]);
 
   useEffect(() => {
     if (!user) return;
@@ -392,6 +425,7 @@ export function AdminDashboardPage() {
         'info'
       );
       await loadUsers();
+      bumpCommunityVersion();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái.', 'error');
     }
@@ -409,6 +443,7 @@ export function AdminDashboardPage() {
         await adminSetUserRole(user, target.id, nextRole);
         showToast('Đã cập nhật vai trò tài khoản.', 'success');
         await loadUsers();
+        bumpCommunityVersion();
       },
     });
   };
@@ -423,6 +458,7 @@ export function AdminDashboardPage() {
         await adminDeleteUserAccountData(user, target);
         showToast('Đã xóa hồ sơ tài khoản.', 'info');
         await loadUsers();
+        bumpCommunityVersion();
       },
     });
   };
@@ -434,17 +470,20 @@ export function AdminDashboardPage() {
     setEditPostTitle(post.title);
     setEditPostContent(post.content);
     setEditPostVis(post.visibility);
+    setLoadingEditEntry(true);
     try {
       const full = await fetchMyDiaryEntry(post.id);
       setEditingFullEntry(full);
     } catch {
       // Fallback to basic row metadata
+    } finally {
+      setLoadingEditEntry(false);
     }
   };
 
   const handleSavePostEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPost) return;
+    if (!editingPost || loadingEditEntry) return;
     setSavingPostEdit(true);
     try {
       await saveDiaryEntry(user, {
@@ -461,6 +500,7 @@ export function AdminDashboardPage() {
       setEditingPost(null);
       setEditingFullEntry(null);
       await loadModeration();
+      bumpCommunityVersion();
       showToast('Đã cập nhật bài viết.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể sửa bài viết.', 'error');
@@ -476,6 +516,7 @@ export function AdminDashboardPage() {
       setPostsList((prev) =>
         prev.map((p) => (p.id === post.id ? { ...p, hiddenByAdmin: nextHidden } : p))
       );
+      bumpCommunityVersion();
       showToast(nextHidden ? 'Đã ẩn bài viết khỏi Cộng đồng.' : 'Đã hiện lại bài viết.', 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi cập nhật bài viết.', 'error');
@@ -489,6 +530,7 @@ export function AdminDashboardPage() {
       setPostsList((prev) =>
         prev.map((p) => (p.id === post.id ? { ...p, isFeatured: nextFeatured } : p))
       );
+      bumpCommunityVersion();
       showToast(
         nextFeatured ? 'Đã ghim bài viết lên mục Nổi bật.' : 'Đã bỏ ghim Nổi bật.',
         'info'
@@ -507,6 +549,7 @@ export function AdminDashboardPage() {
       onConfirm: async () => {
         await adminDeletePublicPost(user, post);
         setPostsList((prev) => prev.filter((p) => p.id !== post.id));
+        bumpCommunityVersion();
         showToast('Đã xóa bài viết.', 'info');
       },
     });
@@ -516,6 +559,7 @@ export function AdminDashboardPage() {
     try {
       await adminDeletePublicComment(user, comment);
       setCommentsList((prev) => prev.filter((c) => c.id !== comment.id));
+      bumpCommunityVersion();
       showToast('Đã xóa bình luận.', 'info');
     } catch {
       showToast('Không thể xóa bình luận.', 'error');
@@ -526,6 +570,7 @@ export function AdminDashboardPage() {
     try {
       await adminResolveReport(user, id, status);
       setReportsList((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      bumpCommunityVersion();
       showToast('Đã xử lý báo cáo.', 'success');
     } catch {
       showToast('Không thể cập nhật báo cáo.', 'error');
@@ -1024,13 +1069,13 @@ export function AdminDashboardPage() {
                   : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? 'text-[#1B7A5E] dark:text-[#34B88E]' : ''}`} />
+              <Icon className={`w-4 h-4 ${active ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''}`} />
               <span>{t.label}</span>
               {active && (
                 <motion.span
                   layoutId="admin-tab-underline"
                   transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
-                  className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#1B7A5E] dark:bg-[#34B88E]"
+                  className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#4C7E6D] dark:bg-[#62B89A]"
                 />
               )}
             </button>
@@ -1039,6 +1084,28 @@ export function AdminDashboardPage() {
       </div>
 
       {/* TAB 1: OVERVIEW */}
+      {tab === 'overview' && !stats && (
+        <div className="site-paper-sheet rounded-2xl border p-6 space-y-4">
+          {overviewLoading ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-24 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+              ))}
+            </div>
+          ) : overviewError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-[#B55654] dark:text-[#E58E87]">
+              <span>{overviewError}</span>
+              <button
+                type="button"
+                onClick={() => void loadOverview()}
+                className="px-4 py-2 rounded-xl site-btn-primary text-xs font-medium text-white"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
       {tab === 'overview' && stats && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[#DCE4DF] dark:bg-[#2B3632] rounded-2xl border site-hairline overflow-hidden shadow-xs">
@@ -1075,7 +1142,7 @@ export function AdminDashboardPage() {
               type="button"
               onClick={() => setLogsExpanded((prev) => !prev)}
               aria-expanded={logsExpanded}
-              className="flex w-full items-center justify-between gap-3 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E7A5D]/40"
+              className="flex w-full items-center justify-between gap-3 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4C7E6D]/40"
             >
               <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
                 <h2 className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -1085,7 +1152,7 @@ export function AdminDashboardPage() {
                   {recentLogs.length === 0 ? 'Chưa có nhật ký' : `${recentLogs.length} mục`}
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-[#1E7A5D] dark:text-[#6EE7B7]">
+              <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
                 {logsExpanded ? 'Thu gọn' : 'Mở rộng'}
                 {logsExpanded ? (
                   <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -1177,8 +1244,8 @@ export function AdminDashboardPage() {
                   <span
                     className={`text-[11px] font-medium shrink-0 ${
                       u.status === 'locked'
-                        ? 'text-[#D14343] dark:text-[#F07167]'
-                        : 'text-[#1B7A5E] dark:text-[#34B88E]'
+                        ? 'text-[#B55654] dark:text-[#E58E87]'
+                        : 'text-[#4C7E6D] dark:text-[#62B89A]'
                     }`}
                   >
                     {u.status === 'locked' ? 'Đã khóa' : 'Hoạt động'}
@@ -1215,7 +1282,7 @@ export function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteUser(u)}
-                        className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                        className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-[#ECCAC7] dark:border-[#543130] text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                         title="Xóa hồ sơ tài khoản"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1275,8 +1342,8 @@ export function AdminDashboardPage() {
                       <span
                         className={
                           u.status === 'locked'
-                            ? 'text-[#D14343] dark:text-[#F07167] font-medium'
-                            : 'text-[#1B7A5E] dark:text-[#34B88E] font-medium'
+                            ? 'text-[#B55654] dark:text-[#E58E87] font-medium'
+                            : 'text-[#4C7E6D] dark:text-[#62B89A] font-medium'
                         }
                       >
                         {u.status === 'locked' ? 'Đã khóa' : 'Hoạt động'}
@@ -1311,7 +1378,7 @@ export function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteUser(u)}
-                            className="p-2 rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            className="p-2 rounded-lg border border-[#ECCAC7] dark:border-[#543130] text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                             title="Xóa hồ sơ tài khoản"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1385,10 +1452,23 @@ export function AdminDashboardPage() {
           {/* Posts Moderation */}
           <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-serif-display text-xl font-semibold">
-                Quản lý bài viết ({postsList.length})
-              </h2>
+              <div>
+                <h2 className="font-serif-display text-xl font-semibold">
+                  Quản lý bài viết ({postsList.length})
+                </h2>
+                <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                  Hiển thị toàn bộ bài viết công khai của cộng đồng (kể cả bài đang bị ẩn) và bài viết riêng tư / bản nháp của bạn.
+                </p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('diary')}
+                  className="px-3.5 py-2 rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Viết bài mới</span>
+                </button>
                 <input
                   type="text"
                   value={postSearch}
@@ -1409,6 +1489,32 @@ export function AdminDashboardPage() {
               </div>
             </div>
 
+            {moderationError && (
+              <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+                <span>{moderationError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadModeration()}
+                  className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+                >
+                  Thử lại
+                </button>
+              </div>
+            )}
+
+            {moderationLoading && postsList.length === 0 ? (
+              <div className="space-y-3 py-2">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-14 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+                ))}
+              </div>
+            ) : postsList.length === 0 ? (
+              <p className="py-4 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                {postSearch.trim() || postVisFilter
+                  ? 'Không có bài viết nào khớp với bộ lọc hiện tại.'
+                  : 'Chưa có bài viết công khai nào từ người dùng hoặc bài viết cá nhân của bạn.'}
+              </p>
+            ) : (
             <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
               {postsList.map((p) => (
                 <li key={p.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1466,7 +1572,7 @@ export function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => handleDeletePost(p)}
-                      className="p-2 rounded-lg border border-[#F0C8C5] dark:border-[#5C2B29] text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                      className="p-2 rounded-lg border border-[#ECCAC7] dark:border-[#543130] text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                       aria-label="Xóa bài"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1475,6 +1581,7 @@ export function AdminDashboardPage() {
                 </li>
               ))}
             </ul>
+            )}
           </section>
 
           {/* Recent Comments */}
@@ -1497,7 +1604,7 @@ export function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => handleDeleteComment(c)}
-                      className="p-1.5 rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] shrink-0 transition-colors"
+                      className="p-1.5 rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] shrink-0 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1516,7 +1623,7 @@ export function AdminDashboardPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <section className="lg:col-span-5 site-paper-sheet rounded-2xl border p-6 space-y-4">
               <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] flex items-center justify-center text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                <span className="w-8 h-8 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] flex items-center justify-center text-[#4C7E6D] dark:text-[#62B89A] shrink-0">
                   <AudioLines className="w-4 h-4" />
                 </span>
                 <div>
@@ -1577,7 +1684,7 @@ export function AdminDashboardPage() {
                         : ''}
                       {ambientUploadProgress.fileName}
                     </span>
-                    <span className="font-mono-nums font-semibold text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                    <span className="font-mono-nums font-semibold text-[#4C7E6D] dark:text-[#62B89A] shrink-0">
                       {ambientUploadProgress.percent}%
                     </span>
                   </div>
@@ -1611,7 +1718,7 @@ export function AdminDashboardPage() {
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div className="w-10 h-10 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
-                            <AudioLines className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                            <AudioLines className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium truncate">
@@ -1674,7 +1781,7 @@ export function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteAmbient(tr)}
-                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                             title="Xóa nhạc nền"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1800,7 +1907,7 @@ export function AdminDashboardPage() {
                           : ''}
                         {uploadProgress.fileName}
                       </span>
-                      <span className="font-mono-nums font-semibold text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                      <span className="font-mono-nums font-semibold text-[#4C7E6D] dark:text-[#62B89A] shrink-0">
                         {uploadProgress.percent}%
                       </span>
                     </div>
@@ -1843,7 +1950,7 @@ export function AdminDashboardPage() {
                         <button
                           type="button"
                           onClick={() => handleDeletePlaylist(pl)}
-                          className="text-[#D14343] dark:text-[#F07167] p-1 rounded-lg hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                          className="text-[#B55654] dark:text-[#E58E87] p-1 rounded-lg hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1875,7 +1982,7 @@ export function AdminDashboardPage() {
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <Music className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                              <Music className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
@@ -1940,7 +2047,7 @@ export function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteTrack(tr)}
-                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                            className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                             title="Xóa bài hát"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2020,7 +2127,7 @@ export function AdminDashboardPage() {
                         onClick={() => handleSelectPreset(pid)}
                         className={`p-3 rounded-xl border text-left text-xs flex items-center gap-2.5 transition-colors ${
                           selected
-                            ? 'border-[#1B7A5E] dark:border-[#34B88E] bg-[#EBF0ED]/70 dark:bg-[#222B28] font-semibold'
+                            ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/80 dark:bg-[#1D2C27] font-semibold'
                             : 'border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#F6F8F7] dark:hover:bg-[#1E2623]'
                         }`}
                       >
@@ -2174,7 +2281,7 @@ export function AdminDashboardPage() {
                         type="button"
                         disabled={savingApp || uploadingAsset === 'home_bg'}
                         onClick={() => handleRemoveBgImage('home_bg')}
-                        className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60 transition-colors"
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         <span>Gỡ ảnh nền</span>
@@ -2188,7 +2295,7 @@ export function AdminDashboardPage() {
                     type="checkbox"
                     checked={draftApp.useSharedBg}
                     onChange={(e) => updateDraftApp({ ...draftApp, useSharedBg: e.target.checked })}
-                    className="w-4 h-4 accent-[#1B7A5E]"
+                    className="w-4 h-4 accent-[#4C7E6D]"
                   />
                   <span>Áp dụng hình nền này cho toàn bộ website</span>
                 </label>
@@ -2310,7 +2417,7 @@ export function AdminDashboardPage() {
                                 type="button"
                                 disabled={savingApp}
                                 onClick={() => handleRemoveBgImage('community_bg')}
-                                className="min-h-[40px] px-3 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs text-[#D14343] dark:text-[#F07167] inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                                className="min-h-[40px] px-3 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs text-[#B55654] dark:text-[#E58E87] inline-flex items-center justify-center gap-1 whitespace-nowrap"
                               >
                                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                                 <span>Gỡ</span>
@@ -2339,7 +2446,7 @@ export function AdminDashboardPage() {
                       onChange={(e) =>
                         updateDraftApp({ ...draftApp, overlayOpacity: Number(e.target.value) })
                       }
-                      className="w-full accent-[#1B7A5E]"
+                      className="w-full accent-[#4C7E6D]"
                     />
                   </div>
                   <div>
@@ -2356,7 +2463,7 @@ export function AdminDashboardPage() {
                       onChange={(e) =>
                         updateDraftApp({ ...draftApp, bgBrightness: Number(e.target.value) })
                       }
-                      className="w-full accent-[#1B7A5E]"
+                      className="w-full accent-[#4C7E6D]"
                     />
                   </div>
                   <div>
@@ -2373,7 +2480,7 @@ export function AdminDashboardPage() {
                       onChange={(e) =>
                         updateDraftApp({ ...draftApp, bgBlur: Number(e.target.value) })
                       }
-                      className="w-full accent-[#1B7A5E]"
+                      className="w-full accent-[#4C7E6D]"
                     />
                   </div>
                 </div>
@@ -2550,7 +2657,7 @@ export function AdminDashboardPage() {
                         draftBrandDirtyRef.current = true;
                         setDraftBrand({ ...draftBrand, logoMediaId: null });
                       }}
-                      className="text-xs text-[#D14343] dark:text-[#F07167] hover:underline"
+                      className="text-xs text-[#B55654] dark:text-[#E58E87] hover:underline"
                     >
                       Gỡ logo
                     </button>
@@ -2575,7 +2682,7 @@ export function AdminDashboardPage() {
         <div className="space-y-6">
           <section className="site-paper-sheet rounded-2xl border p-6 space-y-3">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <ShieldCheck className="w-5 h-5 text-[#4C7E6D] dark:text-[#62B89A]" />
               <h2 className="font-serif-display text-xl font-semibold">
                 Đồng bộ dữ liệu dùng chung thời gian thực
               </h2>
@@ -2732,10 +2839,14 @@ export function AdminDashboardPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPostEdit}
+                  disabled={savingPostEdit || loadingEditEntry}
                   className="px-5 py-2 rounded-xl site-btn-primary text-xs font-medium disabled:opacity-50"
                 >
-                  {savingPostEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  {loadingEditEntry
+                    ? 'Đang tải...'
+                    : savingPostEdit
+                      ? 'Đang lưu...'
+                      : 'Lưu thay đổi'}
                 </button>
               </div>
             </motion.form>

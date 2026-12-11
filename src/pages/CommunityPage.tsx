@@ -14,10 +14,14 @@ import {
   ChevronRight,
   SlidersHorizontal,
   AlertCircle,
+  Download,
+  Copy,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatVietnameseDateFull } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
+import { exportQuoteCardPng, formatQuoteCopyText } from '../lib/quoteCardExport';
 import {
   addPostComment,
   deletePostComment,
@@ -49,6 +53,7 @@ export function CommunityPage() {
     readingPrefs,
     setReadingPanelOpen,
     appearance,
+    branding,
     pendingPostTarget,
     clearPendingPostTarget,
     communityVersion,
@@ -73,10 +78,12 @@ export function CommunityPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [feedError, setFeedError] = useState<string | null>(null);
 
   // Reading & Comments Modal
   const [activePost, setActivePost] = useState<CommunityPost | null>(null);
   const [deletedPostNotice, setDeletedPostNotice] = useState<string | null>(null);
+  const [exportingCard, setExportingCard] = useState(false);
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -101,6 +108,7 @@ export function CommunityPage() {
   const fetchFeed = useCallback(
     async (silent = false, options?: { throwOnError?: boolean }) => {
       const reqSeq = ++feedReqSeqRef.current;
+      setFeedError(null);
       if (!silent) setLoading(true);
       try {
         const res = await fetchCommunityFeed({
@@ -121,14 +129,13 @@ export function CommunityPage() {
         setTotalPages(res.totalPages);
       } catch (err) {
         if (reqSeq !== feedReqSeqRef.current) return;
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải bài viết cộng đồng.');
+        setFeedError(msg);
         if (options?.throwOnError) {
           throw err;
         }
         if (!silent) {
-          showToast(
-            err instanceof Error ? err.message : 'Không thể tải bài viết cộng đồng.',
-            'error'
-          );
+          showToast(msg, 'error');
         }
       } finally {
         if (!silent && reqSeq === feedReqSeqRef.current) setLoading(false);
@@ -601,7 +608,7 @@ export function CommunityPage() {
                     <motion.span
                       layoutId="community-tab-underline"
                       transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
-                      className="absolute left-0 right-0 -bottom-[1px] h-[2px] bg-[#1B7A5E] dark:bg-[#34B88E]"
+                      className="absolute left-0 right-0 -bottom-[1px] h-[2px] bg-[#4C7E6D] dark:bg-[#62B89A]"
                     />
                   )}
                 </button>
@@ -621,7 +628,7 @@ export function CommunityPage() {
                   setPage(1);
                 }}
                 placeholder="Tìm tiêu đề, nội dung, tác giả, #thẻ..."
-                className="w-full pl-10 pr-4 py-2 min-h-[42px] rounded-xl bg-white/95 dark:bg-[#19201E] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#1B7A5E]"
+                className="w-full pl-10 pr-4 py-2 min-h-[42px] rounded-xl bg-white/95 dark:bg-[#19201E] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#4C7E6D]"
               />
             </div>
 
@@ -630,7 +637,7 @@ export function CommunityPage() {
               onClick={() => setShowFilters((v) => !v)}
               className={`px-3.5 py-2 min-h-[42px] rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                 showFilters || moodFilter || tagFilter || fromDate || toDate
-                  ? 'border-[#1B7A5E] bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
+                  ? 'border-[#4C7E6D] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#18221E] dark:text-[#EEF3F0]'
                   : 'site-hairline bg-white/90 dark:bg-[#19201E] text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/60 dark:hover:bg-[#222B28]'
               }`}
             >
@@ -729,7 +736,7 @@ export function CommunityPage() {
                     <button
                       type="button"
                       onClick={resetAllFilters}
-                      className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                      className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                     >
                       Đặt lại tất cả bộ lọc
                     </button>
@@ -754,6 +761,23 @@ export function CommunityPage() {
                 />
               ))}
             </div>
+          ) : feedError && posts.length === 0 ? (
+            <div className="site-paper-sheet rounded-2xl border p-10 text-center space-y-3">
+              <AlertCircle className="w-8 h-8 text-[#B55654] dark:text-[#E58E87] mx-auto" />
+              <p className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                Không thể tải bài viết cộng đồng
+              </p>
+              <p className="text-sm text-[#52605A] dark:text-[#9EB0A8] max-w-md mx-auto">
+                {feedError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchFeed(false)}
+                className="px-5 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium"
+              >
+                Thử lại
+              </button>
+            </div>
           ) : posts.length === 0 ? (
             <div className="site-paper-sheet rounded-2xl border p-10 text-center">
               <p className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -770,7 +794,7 @@ export function CommunityPage() {
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="mt-4 px-4 py-2 rounded-xl border site-hairline text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:bg-[#EBF0ED]/60 dark:hover:bg-[#222B28]"
+                  className="mt-4 px-4 py-2 rounded-xl border site-hairline text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/60 dark:hover:bg-[#222B28]"
                 >
                   Xóa bộ lọc hiện tại
                 </button>
@@ -849,7 +873,7 @@ export function CommunityPage() {
                         className="text-left block w-full group"
                       >
                         <h2
-                          className={`font-serif-display font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#1B7A5E] dark:group-hover:text-[#34B88E] transition-colors ${
+                          className={`font-serif-display font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#4C7E6D] dark:group-hover:text-[#62B89A] transition-colors ${
                             isLead ? 'text-2xl sm:text-[26px] leading-snug' : 'text-xl sm:text-2xl'
                           }`}
                         >
@@ -892,7 +916,7 @@ export function CommunityPage() {
                               setTagFilter(t);
                               setPage(1);
                             }}
-                            className="hover:text-[#1B7A5E] dark:hover:text-[#34B88E] hover:underline"
+                            className="hover:text-[#4C7E6D] dark:hover:text-[#62B89A] hover:underline"
                           >
                             #{t}
                           </button>
@@ -908,7 +932,7 @@ export function CommunityPage() {
                           onClick={() => handleToggleLike(post)}
                           className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                             post.likedByMe
-                              ? 'bg-[#FEF2F1] dark:bg-[#3A2020] text-[#E05A47] dark:text-[#F07167]'
+                              ? 'bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
                               : 'hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-[#52605A] dark:text-[#9EB0A8]'
                           }`}
                         >
@@ -930,7 +954,7 @@ export function CommunityPage() {
                           onClick={() => handleToggleBookmark(post)}
                           className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                             post.bookmarkedByMe
-                              ? 'bg-[#E6F3EE] dark:bg-[#19332A] text-[#1B7A5E] dark:text-[#34B88E]'
+                              ? 'bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
                               : 'text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
                           }`}
                           aria-label={post.bookmarkedByMe ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}
@@ -948,7 +972,7 @@ export function CommunityPage() {
                               ? setReportTarget({ type: 'post', id: post.id, label: post.title })
                               : openAuthModal('Đăng nhập để báo cáo nội dung không phù hợp.')
                           }
-                          className="p-2 min-h-[38px] rounded-xl text-[#6E7D76] hover:text-[#D14343] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] transition-colors"
+                          className="p-2 min-h-[38px] rounded-xl text-[#6E7D76] hover:text-[#B55654] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
                           aria-label="Báo cáo bài viết"
                           title="Báo cáo bài viết"
                         >
@@ -959,7 +983,7 @@ export function CommunityPage() {
                       <button
                         type="button"
                         onClick={() => openPostDetail(post)}
-                        className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline whitespace-nowrap"
+                        className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
                       >
                         Xem bài & bình luận
                       </button>
@@ -1032,7 +1056,7 @@ export function CommunityPage() {
                       setTagFilter('');
                       setPage(1);
                     }}
-                    className="text-[11px] text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                    className="text-[11px] text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                   >
                     Bỏ lọc
                   </button>
@@ -1051,7 +1075,7 @@ export function CommunityPage() {
                       }}
                       className={`py-0.5 transition-colors ${
                         selected
-                          ? 'font-semibold text-[#1B7A5E] dark:text-[#34B88E] underline underline-offset-4'
+                          ? 'font-semibold text-[#4C7E6D] dark:text-[#62B89A] underline underline-offset-4'
                           : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                       }`}
                     >
@@ -1097,7 +1121,7 @@ export function CommunityPage() {
             >
               {deletedPostNotice ? (
                 <div className="py-8 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-[#FEF2F1] dark:bg-[#3A2020] text-[#D14343] dark:text-[#F07167] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-full bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87] flex items-center justify-center mx-auto">
                     <AlertCircle className="w-6 h-6" />
                   </div>
                   <div className="space-y-1.5 max-w-md mx-auto">
@@ -1199,13 +1223,13 @@ export function CommunityPage() {
 
               {/* Interaction Bar inside modal */}
               <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-y site-hairline">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleToggleLike(activePost)}
                     className={`px-3.5 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                       activePost.likedByMe
-                        ? 'border-[#F3C4BE] dark:border-[#633432] bg-[#FEF2F1] dark:bg-[#3A2020] text-[#E05A47] dark:text-[#F07167]'
+                        ? 'border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
                         : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
                     }`}
                   >
@@ -1217,7 +1241,7 @@ export function CommunityPage() {
                     onClick={() => handleToggleBookmark(activePost)}
                     className={`px-3.5 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                       activePost.bookmarkedByMe
-                        ? 'border-[#A8D8C6] dark:border-[#2B5949] bg-[#E6F3EE] dark:bg-[#19332A] text-[#1B7A5E] dark:text-[#34B88E]'
+                        ? 'border-[#B9D5C9] dark:border-[#2E4A3F] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
                         : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
                     }`}
                   >
@@ -1225,6 +1249,59 @@ export function CommunityPage() {
                       className={`w-4 h-4 ${activePost.bookmarkedByMe ? 'fill-current' : ''}`}
                     />
                     <span>{activePost.bookmarkedByMe ? 'Đã lưu' : 'Lưu bài viết'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          formatQuoteCopyText({
+                            title: activePost.title,
+                            content: activePost.content,
+                            authorName: activePost.author.displayName,
+                            entryDate: activePost.entryDate,
+                            moods: activePost.moods,
+                            siteName: branding.siteName,
+                          })
+                        );
+                        showToast('Đã sao chép đoạn trích dẫn.', 'success');
+                      } catch {
+                        showToast('Không thể sao chép vào bảng nhớ tạm.', 'error');
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl border site-hairline text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Chép trích dẫn</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingCard}
+                    onClick={async () => {
+                      setExportingCard(true);
+                      try {
+                        await exportQuoteCardPng({
+                          title: activePost.title,
+                          content: activePost.content,
+                          authorName: activePost.author.displayName,
+                          entryDate: activePost.entryDate,
+                          moods: activePost.moods,
+                          siteName: branding.siteName,
+                        });
+                        showToast('Đã tải xuống thẻ ảnh trích dẫn PNG.', 'success');
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Không thể xuất thẻ trích dẫn.',
+                          'error'
+                        );
+                      } finally {
+                        setExportingCard(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl border site-hairline text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>{exportingCard ? 'Đang tạo ảnh...' : 'Tải thẻ ảnh'}</span>
                   </button>
                 </div>
 
@@ -1296,7 +1373,7 @@ export function CommunityPage() {
                           key={c.id}
                           className={`py-4 first:pt-2 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3 transition-colors ${
                             isHighlighted
-                              ? 'bg-[#E6F3EE]/85 dark:bg-[#19332A] px-3 rounded-xl ring-1 ring-[#1B7A5E]/40'
+                              ? 'bg-[#EAF2EE]/90 dark:bg-[#1D2C27] px-3 rounded-xl ring-1 ring-[#4C7E6D]/40'
                               : ''
                           }`}
                         >
@@ -1344,7 +1421,7 @@ export function CommunityPage() {
                               onClick={() => handleToggleCommentLike(c)}
                               className={`px-2 py-1 min-h-[32px] rounded-lg text-xs inline-flex items-center gap-1 transition-colors ${
                                 c.likedByMe
-                                  ? 'bg-[#FEF2F1] dark:bg-[#3A2020] text-[#E05A47] dark:text-[#F07167]'
+                                  ? 'bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
                                   : 'text-[#6E7D76] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
                               }`}
                               aria-label={c.likedByMe ? 'Bỏ thích bình luận' : 'Thích bình luận'}
@@ -1364,7 +1441,7 @@ export function CommunityPage() {
                                     label: c.content.slice(0, 60),
                                   })
                                 }
-                                className="p-1.5 rounded-lg text-[#6E7D76] hover:text-[#D14343]"
+                                className="p-1.5 rounded-lg text-[#6E7D76] hover:text-[#B55654]"
                                 aria-label="Báo cáo bình luận"
                               >
                                 <Flag className="w-3.5 h-3.5" />
@@ -1374,7 +1451,7 @@ export function CommunityPage() {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteComment(c)}
-                                className="p-1.5 rounded-lg text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020]"
+                                className="p-1.5 rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020]"
                                 aria-label="Xóa bình luận"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1450,7 +1527,7 @@ export function CommunityPage() {
                 <button
                   type="submit"
                   disabled={sendingReport || reportReason.trim().length < 3}
-                  className="px-4 py-2 rounded-xl bg-[#D14343] hover:bg-[#B83535] text-white text-xs font-medium disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-[#B55654] hover:bg-[#A54B49] text-white text-xs font-medium disabled:opacity-50"
                 >
                   {sendingReport ? 'Đang gửi...' : 'Gửi báo cáo'}
                 </button>

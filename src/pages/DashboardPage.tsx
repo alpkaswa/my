@@ -135,7 +135,7 @@ function MoodTrendSvgChart({
                   fill={
                     pt.primaryMood && MOOD_MAP[pt.primaryMood]
                       ? MOOD_MAP[pt.primaryMood].dotColor
-                      : '#1B7A5E'
+                      : '#4C7E6D'
                   }
                   stroke="var(--bg-surface)"
                   strokeWidth={2}
@@ -341,7 +341,7 @@ export function DashboardPage() {
 
             <div className="sm:col-span-3 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chuỗi ngày liên tiếp</p>
-              <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#1B7A5E] dark:text-[#34B88E]">
+              <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
                 {data.summary.streakDays}
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Ngày viết đều đặn</p>
@@ -423,7 +423,7 @@ export function DashboardPage() {
               <div className="mt-4 pt-4 border-t site-hairline flex flex-wrap items-center justify-between gap-4 text-xs text-[#52605A] dark:text-[#9EB0A8]">
                 <span>
                   Cảm xúc tích cực & bình yên:{' '}
-                  <strong className="font-mono-nums text-[#1B7A5E] dark:text-[#34B88E]">
+                  <strong className="font-mono-nums text-[#4C7E6D] dark:text-[#62B89A]">
                     {joyfulCount} lượt
                   </strong>
                 </span>
@@ -539,8 +539,8 @@ export function DashboardPage() {
                       }
                       className={`aspect-square rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all ${
                         isSelected
-                          ? 'border-[#1B7A5E] ring-2 ring-[#1B7A5E]/30 bg-[#E6F3EE]/60 dark:bg-[#19332A]'
-                          : 'site-hairline hover:border-[#1B7A5E]/50'
+                          ? 'border-[#4C7E6D] ring-2 ring-[#4C7E6D]/30 bg-[#EAF2EE]/70 dark:bg-[#1D2C27]'
+                          : 'site-hairline hover:border-[#4C7E6D]/50'
                       } ${
                         info
                           ? 'text-[#18221E] dark:text-[#EEF3F0]'
@@ -553,7 +553,7 @@ export function DashboardPage() {
                           {moodDef.emoji}
                         </span>
                       ) : info ? (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#1B7A5E] dark:bg-[#34B88E]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" />
                       ) : (
                         <span className="h-3.5" />
                       )}
@@ -567,7 +567,7 @@ export function DashboardPage() {
             <div className="lg:col-span-5 site-paper-sheet rounded-2xl border p-4 sm:p-6 lg:p-7 flex flex-col justify-between">
               <div>
                 <div className="flex items-center gap-2 text-xs text-[#52605A] dark:text-[#9EB0A8]">
-                  <CalendarIcon className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+                  <CalendarIcon className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                   <span>{selectedDay ? formatVietnameseDateFull(selectedDay) : 'Chọn một ngày'}</span>
                 </div>
 
@@ -615,7 +615,7 @@ export function DashboardPage() {
                             <button
                               type="button"
                               onClick={() => navigate('diary', { editEntryId: e.id })}
-                              className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline shrink-0"
+                              className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline shrink-0"
                             >
                               Mở
                             </button>
@@ -628,7 +628,7 @@ export function DashboardPage() {
 
                       {selectedDayInfo.voices.map((v) => (
                         <div key={v.id} className="py-3">
-                          <p className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+                          <p className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
                             Bản ghi âm · {v.title}
                           </p>
                           {v.transcript && (
@@ -671,7 +671,7 @@ export function DashboardPage() {
                   {data.habits.timeBuckets.map((b) => (
                     <div key={b.id} className="flex items-center justify-between text-xs py-1.5 border-b site-hairline last:border-0">
                       <span className="text-[#18221E] dark:text-[#EEF3F0]">{b.label}</span>
-                      <span className="font-mono-nums font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+                      <span className="font-mono-nums font-medium text-[#4C7E6D] dark:text-[#62B89A]">
                         {b.count} bài
                       </span>
                     </div>
@@ -684,7 +684,7 @@ export function DashboardPage() {
                   Ngày chưa ghi cảm xúc trong tháng ({data.unloggedDaysInMonth.length} ngày)
                 </h3>
                 {data.unloggedDaysInMonth.length === 0 ? (
-                  <p className="mt-2 text-xs text-[#1B7A5E] dark:text-[#34B88E]">
+                  <p className="mt-2 text-xs text-[#4C7E6D] dark:text-[#62B89A]">
                     Bạn đã ghi nhật ký đủ tất cả các ngày từ đầu tháng đến nay.
                   </p>
                 ) : (
@@ -694,7 +694,7 @@ export function DashboardPage() {
                         key={d}
                         type="button"
                         onClick={() => navigate('diary', { prefillDate: d })}
-                        className="px-2.5 py-1 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8] hover:border-[#1B7A5E] hover:text-[#18221E] dark:hover:text-[#EEF3F0] transition-colors"
+                        className="px-2.5 py-1 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8] hover:border-[#4C7E6D] hover:text-[#18221E] dark:hover:text-[#EEF3F0] transition-colors"
                       >
                         {d.slice(8)}/{d.slice(5, 7)}
                       </button>
@@ -730,7 +730,7 @@ export function DashboardPage() {
                         <div
                           className={`w-full rounded-t-lg transition-all ${
                             m.count > 0
-                              ? 'bg-[#25965E] hover:bg-[#1B7A5E] dark:bg-[#34B88E] dark:hover:bg-[#2DA37E]'
+                              ? 'bg-[#5B947F] hover:bg-[#4C7E6D] dark:bg-[#529B80] dark:hover:bg-[#62B89A]'
                               : 'bg-[#EBF0ED] dark:bg-[#222B28]'
                           }`}
                           style={{ height: `${pct}%` }}

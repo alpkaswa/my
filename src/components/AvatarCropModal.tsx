@@ -371,7 +371,7 @@ export function AvatarCropModal() {
             />
 
             {errorMsg && (
-              <div className="px-4 py-3 rounded-xl bg-[#FEF2F1] dark:bg-[#3A2020] border border-[#F0C8C5] dark:border-[#5C2B29] text-xs text-[#D14343] dark:text-[#F07167]">
+              <div className="px-4 py-3 rounded-xl bg-[#FDF5F4] dark:bg-[#332020] border border-[#ECCAC7] dark:border-[#543130] text-xs text-[#B55654] dark:text-[#E58E87]">
                 {errorMsg}
               </div>
             )}
@@ -414,7 +414,7 @@ export function AvatarCropModal() {
                       type="button"
                       disabled={removing}
                       onClick={handleRemoveAvatar}
-                      className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#F0C8C5] dark:border-[#5C2B29] text-xs font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] inline-flex items-center gap-1.5 disabled:opacity-60"
+                      className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#ECCAC7] dark:border-[#543130] text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] inline-flex items-center gap-1.5 disabled:opacity-60"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>{removing ? 'Đang khôi phục...' : 'Xóa & dùng ảnh mặc định'}</span>
@@ -524,7 +524,7 @@ export function AvatarCropModal() {
                       step={0.02}
                       value={zoom}
                       onChange={(e) => applyZoom(Number(e.target.value))}
-                      className="flex-1 h-1.5 accent-[#1B7A5E] cursor-pointer"
+                      className="flex-1 h-1.5 accent-[#4C7E6D] cursor-pointer"
                       aria-label="Phóng to hoặc thu nhỏ ảnh"
                     />
                     <button
@@ -546,7 +546,7 @@ export function AvatarCropModal() {
                         setZoom(1);
                         setPan({ x: 0, y: 0 });
                       }}
-                      className="inline-flex items-center gap-1 text-[#1B7A5E] dark:text-[#34B88E] font-medium hover:underline"
+                      className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] font-medium hover:underline"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Căn giữa</span>

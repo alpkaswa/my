@@ -99,7 +99,7 @@ export function AuthGateModal() {
             <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-6">
               <div>
                 <div className="flex items-center justify-between gap-4 pb-4 mb-5 border-b border-[#DCE4DF] dark:border-[#2B3632]">
-                  <span className="text-xs font-semibold text-[#1B7A5E] dark:text-[#34B88E]">
+                  <span className="text-xs font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
                     Đăng nhập tài khoản
                   </span>
                   <button
@@ -128,7 +128,7 @@ export function AuthGateModal() {
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="mt-4 px-4 py-3 rounded-xl bg-[#FEF2F1] dark:bg-[#3A2020] border border-[#F0C8C5] dark:border-[#5C2B29] text-sm text-[#D14343] dark:text-[#F07167]"
+                    className="mt-4 px-4 py-3 rounded-xl bg-[#FDF5F4] dark:bg-[#332020] border border-[#ECCAC7] dark:border-[#543130] text-sm text-[#B55654] dark:text-[#E58E87]"
                   >
                     {errorMsg}
                   </div>
@@ -152,7 +152,7 @@ export function AuthGateModal() {
                   </button>
 
                   <div className="p-3.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] flex items-start gap-2.5 text-xs text-[#52605A] dark:text-[#9EB0A8]">
-                    <ShieldCheck className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E] shrink-0 mt-0.5" />
+                    <ShieldCheck className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0 mt-0.5" />
                     <span className="leading-relaxed">
                       Các bài viết riêng tư và bản ghi âm chỉ hiển thị với riêng tài khoản của bạn.
                     </span>
@@ -168,7 +168,7 @@ export function AuthGateModal() {
                     closeAuthModal();
                     navigate('forgot-password');
                   }}
-                  className="font-medium text-left sm:text-right text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                  className="font-medium text-left sm:text-right text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                 >
                   Hướng dẫn khôi phục tài khoản Google
                 </button>

@@ -12,9 +12,12 @@ import {
   RotateCcw,
   Calendar,
   Mic,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { getTodayIsoDate } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { uploadImageAssetToFirestore } from '../lib/firebaseMedia';
 import {
   deleteCurrentDraft,
@@ -69,7 +72,10 @@ export function DiaryEditorPage() {
     setEditEntryId,
     prefillDate,
     setPrefillDate,
+    diaryPrefill,
+    setDiaryPrefill,
     navigate,
+    bumpCommunityVersion,
     showToast,
     confirmAction,
   } = useApp();
@@ -82,17 +88,24 @@ export function DiaryEditorPage() {
   const [tagInput, setTagInput] = useState('');
   const [images, setImages] = useState<MediaAttachment[]>([]);
   const [visibility, setVisibility] = useState<PostVisibility>('public');
+  const [editIsFavorite, setEditIsFavorite] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [restoredDraftVis, setRestoredDraftVis] = useState<'private' | 'draft' | null>(null);
   const [recentList, setRecentList] = useState<DiaryEntry[]>([]);
   const [showPrompts, setShowPrompts] = useState(true);
+  const [zenMode, setZenMode] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hydratedRef = useRef(false);
+  const diaryPrefillRef = useRef(diaryPrefill);
+  diaryPrefillRef.current = diaryPrefill;
+  const prefillDateRef = useRef(prefillDate);
+  prefillDateRef.current = prefillDate;
 
   const loadRecent = async () => {
     if (!user) return;
@@ -113,6 +126,9 @@ export function DiaryEditorPage() {
     hydratedRef.current = false;
     setLoading(true);
 
+    const activePrefill = diaryPrefillRef.current;
+    const activePrefillDate = prefillDateRef.current;
+
     const load = async () => {
       try {
         if (editEntryId) {
@@ -125,8 +141,23 @@ export function DiaryEditorPage() {
           setTags(entry.tags);
           setImages(entry.images);
           setVisibility(entry.visibility || (entry.isPrivate ? 'private' : 'public'));
+          setEditIsFavorite(Boolean(entry.isFavorite));
           setDraftSavedAt(null);
+          setRestoredDraftVis(null);
+        } else if (activePrefill) {
+          setEditIsFavorite(false);
+          setTitle(activePrefill.title || '');
+          setContent(activePrefill.content || '');
+          setEntryDate(activePrefillDate || getTodayIsoDate());
+          setMoods(activePrefill.moods || []);
+          setTags(activePrefill.tags || []);
+          setImages([]);
+          setVisibility('public');
+          setRestoredDraftVis(null);
+          setDraftSavedAt(null);
+          setDiaryPrefill(null);
         } else {
+          setEditIsFavorite(false);
           const draft = await fetchCurrentDraft(user.id);
           if (!active) return;
           if (
@@ -134,13 +165,15 @@ export function DiaryEditorPage() {
             !draft.editingEntryId &&
             (draft.title || draft.content || draft.images.length > 0)
           ) {
+            const restoredVis = draft.visibility || (draft.isPrivate ? 'private' : 'public');
             setTitle(draft.title);
             setContent(draft.content);
-            setEntryDate(prefillDate || draft.entryDate || getTodayIsoDate());
+            setEntryDate(activePrefillDate || draft.entryDate || getTodayIsoDate());
             setMoods(draft.moods);
             setTags(draft.tags);
             setImages(draft.images);
-            setVisibility(draft.visibility || (draft.isPrivate ? 'private' : 'public'));
+            setVisibility(restoredVis);
+            setRestoredDraftVis(restoredVis === 'public' ? null : restoredVis);
             setDraftSavedAt(
               new Date(draft.updatedAt).toLocaleTimeString('vi-VN', {
                 hour: '2-digit',
@@ -150,19 +183,20 @@ export function DiaryEditorPage() {
           } else {
             setTitle('');
             setContent('');
-            setEntryDate(prefillDate || getTodayIsoDate());
+            setEntryDate(activePrefillDate || getTodayIsoDate());
             setMoods([]);
             setTags([]);
             setImages([]);
             setVisibility('public');
+            setRestoredDraftVis(null);
             setDraftSavedAt(null);
           }
         }
-        if (prefillDate) setPrefillDate(null);
+        if (activePrefillDate) setPrefillDate(null);
         await loadRecent();
       } catch (err) {
         showToast(
-          err instanceof Error ? err.message : 'Không thể tải trình soạn thảo.',
+          getFriendlyFirebaseErrorMessage(err, 'Không thể tải trình soạn thảo.'),
           'error'
         );
       } finally {
@@ -177,7 +211,39 @@ export function DiaryEditorPage() {
     return () => {
       active = false;
     };
-  }, [editEntryId, prefillDate, setPrefillDate, showToast, user?.id]);
+  }, [editEntryId, setDiaryPrefill, setPrefillDate, showToast, user?.id]);
+
+  // Apply late prefill updates if editor is already mounted without re-running draft hydration
+  useEffect(() => {
+    if (loading || !hydratedRef.current || editEntryId || !diaryPrefill) return;
+    setEditIsFavorite(false);
+    setTitle(diaryPrefill.title || '');
+    setContent(diaryPrefill.content || '');
+    setMoods(diaryPrefill.moods || []);
+    setTags(diaryPrefill.tags || []);
+    setImages([]);
+    setVisibility('public');
+    setRestoredDraftVis(null);
+    setDraftSavedAt(null);
+    setDiaryPrefill(null);
+  }, [diaryPrefill, editEntryId, loading, setDiaryPrefill]);
+
+  useEffect(() => {
+    if (loading || !hydratedRef.current || editEntryId || !prefillDate) return;
+    setEntryDate(prefillDate);
+    setPrefillDate(null);
+  }, [prefillDate, editEntryId, loading, setPrefillDate]);
+
+  useEffect(() => {
+    if (!zenMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZenMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zenMode]);
 
   // Debounced auto-save draft to Firestore (1.2s)
   useEffect(() => {
@@ -292,6 +358,7 @@ export function DiaryEditorPage() {
         tags,
         images,
         visibility,
+        isFavorite: editEntryId ? editIsFavorite : false,
       });
 
       if (!editEntryId) {
@@ -319,10 +386,13 @@ export function DiaryEditorPage() {
       setImages([]);
       setEntryDate(getTodayIsoDate());
       setVisibility('public');
+      setEditIsFavorite(false);
+      setRestoredDraftVis(null);
       setDraftSavedAt(null);
+      bumpCommunityVersion();
       await loadRecent();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Không thể lưu bài viết.', 'error');
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể lưu bài viết.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -330,7 +400,11 @@ export function DiaryEditorPage() {
 
   const handleResetEditor = async () => {
     if (user) {
-      await deleteCurrentDraft(user.id);
+      try {
+        await deleteCurrentDraft(user.id);
+      } catch {
+        // Ignore remote draft cleanup failure when clearing local form
+      }
     }
     setEditEntryId(null);
     setTitle('');
@@ -340,7 +414,10 @@ export function DiaryEditorPage() {
     setTags([]);
     setImages([]);
     setVisibility('public');
+    setEditIsFavorite(false);
+    setRestoredDraftVis(null);
     setDraftSavedAt(null);
+    setShowPrompts(true);
   };
 
   const handleDeleteCurrent = () => {
@@ -353,6 +430,7 @@ export function DiaryEditorPage() {
       dangerous: true,
       onConfirm: async () => {
         await deleteDiaryEntry(editEntryId, user.id);
+        bumpCommunityVersion();
         showToast('Đã xóa bài viết.', 'info');
         await handleResetEditor();
         await loadRecent();
@@ -361,6 +439,7 @@ export function DiaryEditorPage() {
   };
 
   const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
+  const readingMinutes = Math.max(1, Math.ceil(wordCount / 180));
   const activeVis = VISIBILITY_OPTIONS.find((v) => v.id === visibility) || VISIBILITY_OPTIONS[0];
   const ActiveVisIcon = activeVis.icon;
 
@@ -378,7 +457,9 @@ export function DiaryEditorPage() {
       {/* Main Spacious Manuscript Editor */}
       <form
         onSubmit={handleSaveEntry}
-        className="lg:col-span-8 site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-9 space-y-5 sm:space-y-6"
+        className={`${
+          zenMode ? 'lg:col-span-12 max-w-3xl mx-auto w-full' : 'lg:col-span-8'
+        } site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-9 space-y-5 sm:space-y-6 transition-all`}
       >
         {/* Top bar inside editor */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b site-hairline">
@@ -388,17 +469,36 @@ export function DiaryEditorPage() {
             </h1>
             <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8] font-mono-nums">
               {wordCount} từ
+              {wordCount > 0 && ` · ~${readingMinutes} phút đọc`}
               {draftSavedAt && ` · Đã tự động lưu nháp lúc ${draftSavedAt}`}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setZenMode((v) => !v)}
+              className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                zenMode
+                  ? 'border-[#4C7E6D] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
+                  : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+              }`}
+              title={zenMode ? 'Thoát chế độ tập trung (Esc)' : 'Ẩn cột bên để tập trung viết'}
+            >
+              {zenMode ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+              <span>{zenMode ? 'Thoát tập trung' : 'Tập trung viết'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => navigate('voice')}
               className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
-              <Mic className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <Mic className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
               <span>Ghi âm giọng nói</span>
             </button>
 
@@ -416,6 +516,35 @@ export function DiaryEditorPage() {
           </div>
         </div>
 
+        {restoredDraftVis && !editEntryId && (
+          <div className="rounded-xl border border-[#D4E6DD] dark:border-[#244337] bg-[#F1F7F4] dark:bg-[#14221D] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#18221E] dark:text-[#EEF3F0]">
+            <span>
+              Đã khôi phục bản nháp trước đó (đang ở chế độ{' '}
+              <strong>{restoredDraftVis === 'draft' ? 'Bản nháp' : 'Riêng tư'}</strong> nên chưa hiển thị trên Cộng đồng).
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibility('public');
+                  setRestoredDraftVis(null);
+                }}
+                className="px-2.5 py-1 rounded-lg site-btn-primary text-[11px] font-medium"
+              >
+                Chuyển sang Công khai
+              </button>
+              <button
+                type="button"
+                onClick={() => setRestoredDraftVis(null)}
+                className="p-1 rounded-md text-[#52605A] dark:text-[#9EB0A8] hover:bg-black/5 dark:hover:bg-white/10"
+                aria-label="Đóng thông báo"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Clean Inline Segmented Visibility Selector */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b site-hairline">
           <div
@@ -432,7 +561,10 @@ export function DiaryEditorPage() {
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  onClick={() => setVisibility(opt.id)}
+                  onClick={() => {
+                    setVisibility(opt.id);
+                    if (opt.id === 'public') setRestoredDraftVis(null);
+                  }}
                   className={`px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
                     selected
                       ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
@@ -441,7 +573,7 @@ export function DiaryEditorPage() {
                 >
                   <Icon
                     className={`w-3.5 h-3.5 ${
-                      selected ? 'text-[#1B7A5E] dark:text-[#34B88E]' : ''
+                      selected ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''
                     }`}
                   />
                   <span>{opt.label}</span>
@@ -451,7 +583,7 @@ export function DiaryEditorPage() {
           </div>
 
           <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
-            <ActiveVisIcon className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />
+            <ActiveVisIcon className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
             <span>{activeVis.desc}</span>
           </p>
         </div>
@@ -471,7 +603,7 @@ export function DiaryEditorPage() {
               type="date"
               value={entryDate}
               onChange={(e) => setEntryDate(e.target.value)}
-              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
             />
           </div>
 
@@ -516,7 +648,7 @@ export function DiaryEditorPage() {
                         }
                       });
                     }}
-                    className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white dark:bg-[#19201E] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] hover:border-[#1B7A5E] dark:hover:border-[#34B88E] transition-colors text-left"
+                    className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white dark:bg-[#19201E] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] hover:border-[#4C7E6D] dark:hover:border-[#62B89A] transition-colors text-left"
                   >
                     {prompt.title}
                   </button>
@@ -584,7 +716,7 @@ export function DiaryEditorPage() {
               onClick={() => fileInputRef.current?.click()}
               className="flex-1 sm:flex-initial justify-center px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
             >
-              <ImagePlus className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <ImagePlus className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
               <span>{uploadingImage ? 'Đang tải ảnh...' : 'Thêm hình ảnh'}</span>
             </button>
 
@@ -592,7 +724,7 @@ export function DiaryEditorPage() {
               <button
                 type="button"
                 onClick={handleDeleteCurrent}
-                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#F3C4BE] dark:border-[#5C2B2B] text-sm font-medium text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#ECCAC7] dark:border-[#543130] text-sm font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Xóa bài</span>
@@ -622,6 +754,7 @@ export function DiaryEditorPage() {
       </form>
 
       {/* Right Column: Mood Picker, Tags & Quick Switch */}
+      {!zenMode && (
       <aside className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5 sm:gap-6">
         {/* Multi-select Mood Selector */}
         <section className="site-paper-sheet rounded-2xl border p-5 sm:p-6">
@@ -695,7 +828,7 @@ export function DiaryEditorPage() {
               }}
               maxLength={32}
               placeholder="Thêm thẻ mới..."
-              className="flex-1 min-w-0 px-3.5 py-2 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#1B7A5E]"
+              className="flex-1 min-w-0 px-3.5 py-2 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#4C7E6D]"
             />
             <button
               type="button"
@@ -714,7 +847,7 @@ export function DiaryEditorPage() {
                   key={tag}
                   type="button"
                   onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#E6F3EE] dark:bg-[#19332A] text-xs font-medium text-[#1B7A5E] dark:text-[#6AD4AE] inline-flex items-center gap-1.5 hover:bg-[#D5ECE4] dark:hover:bg-[#214539] transition-colors"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#EAF2EE] dark:bg-[#1D2C27] text-xs font-medium text-[#4C7E6D] dark:text-[#73C7A9] inline-flex items-center gap-1.5 hover:bg-[#DCEADF] dark:hover:bg-[#253B33] transition-colors"
                 >
                   <span>#{tag}</span>
                   <X className="w-3 h-3" />
@@ -750,7 +883,7 @@ export function DiaryEditorPage() {
               <button
                 type="button"
                 onClick={() => navigate('memories')}
-                className="text-xs text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                className="text-xs text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
               >
                 Xem hết
               </button>
@@ -763,7 +896,7 @@ export function DiaryEditorPage() {
                     onClick={() => setEditEntryId(item.id)}
                     className={`text-left min-w-0 flex-1 text-xs font-medium truncate hover:underline ${
                       editEntryId === item.id
-                        ? 'text-[#1B7A5E] dark:text-[#34B88E]'
+                        ? 'text-[#4C7E6D] dark:text-[#62B89A]'
                         : 'text-[#18221E] dark:text-[#EEF3F0]'
                     }`}
                   >
@@ -782,6 +915,7 @@ export function DiaryEditorPage() {
           </section>
         )}
       </aside>
+      )}
     </div>
   );
 }

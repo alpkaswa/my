@@ -38,7 +38,7 @@ export class FirebaseErrorBoundary extends Component<
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#1B7A5E] hover:bg-[#15634C] text-white text-sm font-medium transition-colors"
+              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#4C7E6D] hover:bg-[#416E5F] text-white text-sm font-medium transition-colors"
             >
               Thử lại
             </button>

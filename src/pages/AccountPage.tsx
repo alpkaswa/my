@@ -36,6 +36,7 @@ export function AccountPage() {
     setReadingPanelOpen,
     toggleTheme,
     updateNotificationPrefs,
+    bumpCommunityVersion,
     logout,
     showToast,
     confirmAction,
@@ -62,7 +63,10 @@ export function AccountPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) return;
+    if (!displayName.trim()) {
+      showToast('Vui lòng nhập tên hiển thị.', 'error');
+      return;
+    }
     setSavingProfile(true);
     try {
       const updated = await updateMyProfile(user.id, {
@@ -158,6 +162,9 @@ export function AccountPage() {
           ? parsed.entries
           : [];
       const res = await restoreMyDiaryEntries(user, items);
+      if (res.importedCount > 0) {
+        bumpCommunityVersion();
+      }
       showToast(
         `Đã khôi phục ${res.importedCount} bài nhật ký${
           res.skippedCount > 0 ? ` (bỏ qua ${res.skippedCount} bài trùng/trống)` : ''
@@ -229,7 +236,7 @@ export function AccountPage() {
             onClick={() => navigate('profile', { profileUserId: user.id })}
             className="px-3.5 py-2.5 min-h-[42px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
-            <UserIcon className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+            <UserIcon className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>Trang cá nhân</span>
           </button>
 
@@ -256,7 +263,7 @@ export function AccountPage() {
           <button
             type="button"
             onClick={logout}
-            className="px-3.5 py-2.5 min-h-[42px] rounded-xl border border-[#F3C4BE] dark:border-[#5C2B2B] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] text-xs font-medium text-[#D14343] dark:text-[#F07167] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-3.5 py-2.5 min-h-[42px] rounded-xl border border-[#ECCAC7] dark:border-[#543130] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] text-xs font-medium text-[#B55654] dark:text-[#E58E87] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <LogOut className="w-4 h-4" />
             <span>Đăng xuất</span>
@@ -291,7 +298,7 @@ export function AccountPage() {
               onClick={openAvatarModal}
               className="px-4 py-2 min-h-[40px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors"
             >
-              <Camera className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <Camera className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
               <span>Đổi &amp; cắt ảnh đại diện</span>
             </button>
             {user.avatarId && (
@@ -333,7 +340,7 @@ export function AccountPage() {
               maxLength={60}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+              className="w-full px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
             />
           </div>
 
@@ -351,7 +358,7 @@ export function AccountPage() {
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               placeholder="Vài dòng về bạn..."
-              className="w-full px-4 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+              className="w-full px-4 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
             />
           </div>
 
@@ -384,7 +391,7 @@ export function AccountPage() {
               onClick={() => user.theme === 'dark' && toggleTheme()}
               className={`p-4 rounded-2xl border text-left transition-all ${
                 user.theme === 'light'
-                  ? 'border-[#1B7A5E] bg-[#EBF3F0]/65 ring-1 ring-[#1B7A5E]/25'
+                  ? 'border-[#4C7E6D] bg-[#EAF2EE]/75 ring-1 ring-[#4C7E6D]/25'
                   : 'border-[#2B3632] bg-[#111615] opacity-75 hover:opacity-100'
               }`}
             >
@@ -398,11 +405,11 @@ export function AccountPage() {
               onClick={() => user.theme === 'light' && toggleTheme()}
               className={`p-4 rounded-2xl border text-left transition-all ${
                 user.theme === 'dark'
-                  ? 'border-[#34B88E] bg-[#192823] ring-1 ring-[#34B88E]/25'
+                  ? 'border-[#62B89A] bg-[#1D2C27] ring-1 ring-[#62B89A]/25'
                   : 'border-[#DCE4DF] bg-[#F6F8F7] opacity-75 hover:opacity-100'
               }`}
             >
-              <Moon className="w-5 h-5 text-[#34B88E] mb-2" />
+              <Moon className="w-5 h-5 text-[#62B89A] mb-2" />
               <p className="text-sm font-medium text-[#18221E] dark:text-[#EEF3F0]">Giao diện tối</p>
               <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">Nền tối dịu mắt</p>
             </button>
@@ -413,7 +420,7 @@ export function AccountPage() {
         <section className="site-paper-sheet rounded-2xl border p-4 sm:p-6 lg:p-7 flex flex-col justify-between space-y-4">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <ShieldCheck className="w-5 h-5 text-[#4C7E6D] dark:text-[#62B89A]" />
               <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
                 Bảo mật đăng nhập Google
               </h2>
@@ -439,7 +446,7 @@ export function AccountPage() {
               className="px-4 py-2.5 min-h-[42px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors"
             >
               <span>Quản lý bảo mật tài khoản Google</span>
-              <ExternalLink className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+              <ExternalLink className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
             </a>
           </div>
         </section>
@@ -448,7 +455,7 @@ export function AccountPage() {
       {/* Personal Notification Preferences */}
       <section className="site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-8 space-y-4">
         <div className="flex items-center gap-2">
-          <Bell className="w-5 h-5 text-[#1B7A5E] dark:text-[#34B88E]" />
+          <Bell className="w-5 h-5 text-[#4C7E6D] dark:text-[#62B89A]" />
           <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
             Cài đặt thông báo cá nhân
           </h2>
@@ -520,7 +527,7 @@ export function AccountPage() {
                     });
                     showToast('Đã lưu cài đặt thông báo.', 'info');
                   }}
-                  className="w-4 h-4 accent-[#1B7A5E] shrink-0"
+                  className="w-4 h-4 accent-[#4C7E6D] shrink-0"
                 />
               </label>
             );
@@ -543,7 +550,7 @@ export function AccountPage() {
             onClick={() => handleDownloadExport('txt')}
             className="px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors"
           >
-            <FileText className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+            <FileText className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>Xuất nhật ký (.TXT)</span>
           </button>
 
@@ -552,7 +559,7 @@ export function AccountPage() {
             onClick={() => handleDownloadExport('json')}
             className="px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors"
           >
-            <Download className="w-4 h-4 text-[#2DA37E] dark:text-[#34B88E]" />
+            <Download className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>Sao lưu dữ liệu (.JSON)</span>
           </button>
 
@@ -569,15 +576,15 @@ export function AccountPage() {
             onClick={() => restoreInputRef.current?.click()}
             className="px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors"
           >
-            <Upload className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E]" />
+            <Upload className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>{restoring ? 'Đang khôi phục...' : 'Khôi phục từ bản sao lưu'}</span>
           </button>
         </div>
       </section>
 
       {/* Danger Zone: Delete Account */}
-      <section className="site-paper-sheet rounded-2xl border border-[#F3C4BE] dark:border-[#5C2B2B] p-4 sm:p-7 lg:p-8 space-y-4">
-        <h2 className="font-serif-display text-xl font-semibold text-[#D14343] dark:text-[#F07167]">
+      <section className="site-paper-sheet rounded-2xl border border-[#ECCAC7] dark:border-[#543130] p-4 sm:p-7 lg:p-8 space-y-4">
+        <h2 className="font-serif-display text-xl font-semibold text-[#B55654] dark:text-[#E58E87]">
           Xóa tài khoản &amp; toàn bộ dữ liệu
         </h2>
         <p className="text-sm text-[#52605A] dark:text-[#9EB0A8]">
@@ -591,12 +598,12 @@ export function AccountPage() {
             value={deleteConfirmText}
             onChange={(e) => setDeleteConfirmText(e.target.value)}
             placeholder='Nhập "XOA" để xác nhận...'
-            className="flex-1 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#F3C4BE] dark:border-[#5C2B2B] text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#D14343]"
+            className="flex-1 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#ECCAC7] dark:border-[#543130] text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#B55654]"
           />
           <button
             type="submit"
             disabled={deletingAccount}
-            className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#D14343] hover:bg-[#B83535] text-white text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60 transition-colors"
+            className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#B55654] hover:bg-[#A54B49] text-white text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60 transition-colors"
           >
             <Trash2 className="w-4 h-4" />
             <span>{deletingAccount ? 'Đang xóa...' : 'Xóa tài khoản'}</span>

@@ -239,7 +239,11 @@ export function ProfilePage() {
 
   const handleSaveOwnProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !draftName.trim()) return;
+    if (!user) return;
+    if (!draftName.trim()) {
+      showToast('Tên hiển thị không được để trống.', 'error');
+      return;
+    }
     setSavingBio(true);
     try {
       const updated = await updateMyProfile(user.id, {
@@ -334,7 +338,7 @@ export function ProfilePage() {
                   {profile.displayName}
                 </h1>
                 <p className="mt-1.5 text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+                  <Calendar className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
                   <span>
                     Tham gia từ{' '}
                     <span className="font-mono-nums">
@@ -384,7 +388,7 @@ export function ProfilePage() {
                 >
                   {profile.isFollowing ? (
                     <>
-                      <UserCheck className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+                      <UserCheck className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
                       <span>Đang theo dõi</span>
                     </>
                   ) : (
@@ -449,7 +453,7 @@ export function ProfilePage() {
                   maxLength={60}
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
-                  className="w-full max-w-md px-4 py-2.5 rounded-xl bg-white dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+                  className="w-full max-w-md px-4 py-2.5 rounded-xl bg-white dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
                 />
               </div>
               <div>
@@ -462,7 +466,7 @@ export function ProfilePage() {
                   value={draftBio}
                   onChange={(e) => setDraftBio(e.target.value)}
                   placeholder="Viết vài dòng giới thiệu về bạn..."
-                  className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#1B7A5E]"
+                  className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -475,7 +479,11 @@ export function ProfilePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEditingBio(false)}
+                  onClick={() => {
+                    setDraftName(profile.displayName);
+                    setDraftBio(profile.bio);
+                    setEditingBio(false);
+                  }}
                   className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
                 >
                   Hủy
@@ -545,7 +553,7 @@ export function ProfilePage() {
                       </>
                     )}
                   </div>
-                  <h3 className="mt-2 font-serif-display text-xl sm:text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#1B7A5E] dark:group-hover:text-[#34B88E] transition-colors">
+                  <h3 className="mt-2 font-serif-display text-xl sm:text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#4C7E6D] dark:group-hover:text-[#62B89A] transition-colors">
                     {post.title}
                   </h3>
                   <p className="mt-2 reading-prose max-w-2xl text-[#2E3B35] dark:text-[#D2DCD7] line-clamp-3 whitespace-pre-wrap">
@@ -554,15 +562,15 @@ export function ProfilePage() {
                   <div className="mt-4 flex items-center justify-between text-xs text-[#52605A] dark:text-[#9EB0A8]">
                     <span className="inline-flex items-center gap-4 font-mono-nums">
                       <span className="inline-flex items-center gap-1">
-                        <Heart className="w-3.5 h-3.5 text-[#E05A47] dark:text-[#F07167]" />{' '}
+                        <Heart className="w-3.5 h-3.5 text-[#C9685D] dark:text-[#E58E87]" />{' '}
                         {post.likesCount}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <MessageCircle className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />{' '}
+                        <MessageCircle className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />{' '}
                         {post.commentsCount}
                       </span>
                     </span>
-                    <span className="text-[#1B7A5E] dark:text-[#34B88E] font-medium inline-flex items-center gap-1 group-hover:underline">
+                    <span className="text-[#4C7E6D] dark:text-[#62B89A] font-medium inline-flex items-center gap-1 group-hover:underline">
                       <span>Đọc bài viết</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </span>
@@ -600,7 +608,7 @@ export function ProfilePage() {
             >
               {deletedReadingNotice ? (
                 <div className="py-8 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-[#FEF2F1] dark:bg-[#3A2020] text-[#D14343] dark:text-[#F07167] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-full bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87] flex items-center justify-center mx-auto">
                     <AlertCircle className="w-6 h-6" />
                   </div>
                   <div className="space-y-1.5 max-w-md mx-auto">

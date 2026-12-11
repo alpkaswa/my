@@ -734,12 +734,17 @@ function parseAppearance(data: Record<string, unknown> | undefined): SiteAppeara
     ...DEFAULT_APPEARANCE,
     ...raw,
   };
-  // Automatically refresh legacy cream-minimal hexes so existing sites inherit the upgraded lively palette
-  const isLegacyDefault =
+  // Automatically refresh legacy untouched defaults so existing sites inherit the softened calm palette
+  const isLegacyWarmDefault =
     merged.preset === 'cream-minimal' &&
     merged.bgColor?.toUpperCase() === '#FAF8F3' &&
     merged.primaryColor?.toUpperCase() === '#5B6E52';
-  if (isLegacyDefault) {
+  const isLegacyVibrantDefault =
+    merged.preset === 'cream-minimal' &&
+    merged.bgColor?.toUpperCase() === '#F6F8F7' &&
+    merged.primaryColor?.toUpperCase() === '#1B7A5E' &&
+    merged.buttonColor?.toUpperCase() === '#1B7A5E';
+  if (isLegacyWarmDefault || isLegacyVibrantDefault) {
     return {
       ...merged,
       primaryColor: DEFAULT_APPEARANCE.primaryColor,
@@ -890,7 +895,7 @@ export function subscribePublicFeedSignal(
     collection(db, 'diaryEntries'),
     where('visibility', '==', 'public'),
     where('hiddenByAdmin', '==', false),
-    limit(60)
+    limit(1000)
   );
   return onSnapshot(
     q,
@@ -903,6 +908,81 @@ export function subscribePublicFeedSignal(
     },
     (err) => onError?.(err)
   );
+}
+
+export function subscribeMyDiarySignal(
+  uid: string,
+  onChange: () => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  let initialized = false;
+  const q = query(
+    collection(db, 'diaryEntries'),
+    where('userId', '==', uid),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    () => {
+      if (!initialized) {
+        initialized = true;
+        return;
+      }
+      onChange();
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeAdminDiarySignal(
+  onChange: () => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  let publicInit = false;
+  let reportsInit = false;
+  let usersInit = false;
+
+  const unsubPublic = onSnapshot(
+    query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500)),
+    () => {
+      if (!publicInit) {
+        publicInit = true;
+        return;
+      }
+      onChange();
+    },
+    (err) => onError?.(err)
+  );
+
+  const unsubReports = onSnapshot(
+    query(collection(db, 'reports'), limit(200)),
+    () => {
+      if (!reportsInit) {
+        reportsInit = true;
+        return;
+      }
+      onChange();
+    },
+    (err) => onError?.(err)
+  );
+
+  const unsubUsers = onSnapshot(
+    query(collection(db, 'users'), limit(500)),
+    () => {
+      if (!usersInit) {
+        usersInit = true;
+        return;
+      }
+      onChange();
+    },
+    (err) => onError?.(err)
+  );
+
+  return () => {
+    unsubPublic();
+    unsubReports();
+    unsubUsers();
+  };
 }
 
 // ==================== NOTIFICATIONS ====================
@@ -1113,7 +1193,7 @@ export async function fetchCommunityFeed(params: {
         collection(db, 'diaryEntries'),
         where('visibility', '==', 'public'),
         where('hiddenByAdmin', '==', false),
-        limit(250)
+        limit(1000)
       )
     );
     rawDocs = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
@@ -1569,10 +1649,9 @@ export async function fetchPublicProfile(
     getDocs(
       query(
         collection(db, 'diaryEntries'),
-        where('userId', '==', targetUserId),
         where('visibility', '==', 'public'),
         where('hiddenByAdmin', '==', false),
-        limit(120)
+        limit(1000)
       )
     ),
     getCountFromServer(collection(db, 'publicProfiles', targetUserId, 'followers')),
@@ -1582,10 +1661,12 @@ export async function fetchPublicProfile(
       : Promise.resolve(null),
   ]);
 
-  const rawDocs = postsSnap.docs.map((d) => ({
-    id: d.id,
-    data: d.data() as Record<string, unknown>,
-  }));
+  const rawDocs = postsSnap.docs
+    .filter((d) => d.data().userId === targetUserId)
+    .map((d) => ({
+      id: d.id,
+      data: d.data() as Record<string, unknown>,
+    }));
   const posts = (await hydrateCommunityPosts(rawDocs, viewerId))
     .filter((p) => !isLikelyTestNoiseEntry(p))
     .sort((a, b) => {
@@ -1824,25 +1905,37 @@ export async function deleteDiaryEntry(entryId: string, actorId?: string): Promi
   if (!entrySnap.exists()) return;
   const entryData = entrySnap.data() as Record<string, unknown>;
   const images = sanitizeImages(entryData.images as MediaAttachment[]);
+  const isPublic = entryData.visibility === 'public';
 
-  const [likesSnap, commentsSnap] = await Promise.all([
-    getDocs(collection(db, 'diaryEntries', entryId, 'likes')),
-    getDocs(collection(db, 'diaryEntries', entryId, 'comments')),
-  ]);
+  if (isPublic) {
+    const [likesRes, commentsRes] = await Promise.allSettled([
+      getDocs(collection(db, 'diaryEntries', entryId, 'likes')),
+      getDocs(query(collection(db, 'diaryEntries', entryId, 'comments'), where('isPostPublic', '==', true))),
+    ]);
 
-  const commentLikesSnaps = await Promise.all(
-    commentsSnap.docs.map((c) => getDocs(collection(c.ref, 'likes')))
-  );
+    const likesDocs = likesRes.status === 'fulfilled' ? likesRes.value.docs : [];
+    const commentsDocs = commentsRes.status === 'fulfilled' ? commentsRes.value.docs : [];
 
-  // Batch all subcollection deletes + parent entryRef delete together so
-  // !existsAfter(/diaryEntries/{entryId}) and !existsAfter(.../comments/{commentId})
-  // are satisfied atomically in Firestore Rules!
-  const batch = writeBatch(db);
-  commentLikesSnaps.forEach((snap) => snap.docs.forEach((l) => batch.delete(l.ref)));
-  commentsSnap.docs.forEach((c) => batch.delete(c.ref));
-  likesSnap.docs.forEach((l) => batch.delete(l.ref));
-  batch.delete(entryRef);
-  await batch.commit();
+    const commentLikesSnaps = await Promise.allSettled(
+      commentsDocs.map((c) => getDocs(collection(c.ref, 'likes')))
+    );
+
+    // Batch all subcollection deletes + parent entryRef delete together so
+    // !existsAfter(/diaryEntries/{entryId}) and !existsAfter(.../comments/{commentId})
+    // are satisfied atomically in Firestore Rules!
+    const batch = writeBatch(db);
+    commentLikesSnaps.forEach((res) => {
+      if (res.status === 'fulfilled') {
+        res.value.docs.forEach((l) => batch.delete(l.ref));
+      }
+    });
+    commentsDocs.forEach((c) => batch.delete(c.ref));
+    likesDocs.forEach((l) => batch.delete(l.ref));
+    batch.delete(entryRef);
+    await batch.commit();
+  } else {
+    await deleteDoc(entryRef);
+  }
 
   if (actorId) {
     await deleteDoc(doc(db, 'users', actorId, 'bookmarks', entryId)).catch(() => {});
@@ -2281,6 +2374,8 @@ export interface AdminPostRow {
   title: string;
   content: string;
   entryDate: string;
+  createdAt: string;
+  updatedAt: string;
   visibility: 'public' | 'private' | 'draft';
   isFeatured?: boolean;
   hiddenByAdmin?: boolean;
@@ -2329,57 +2424,69 @@ export async function fetchAdminOverview(adminUid: string): Promise<{
   recentLogs: AdminLogRow[];
 }> {
   const [
-    usersSnap,
-    publicPostsSnap,
-    ownPostsSnap,
-    commentsSnap,
-    reportsSnap,
-    tracksSnap,
-    ambientSnap,
-    logsSnap,
-  ] = await Promise.all([
-    getDocs(collection(db, 'users')),
+    usersRes,
+    publicPostsRes,
+    ownPostsRes,
+    reportsRes,
+    tracksRes,
+    ambientRes,
+    logsRes,
+  ] = await Promise.allSettled([
+    getDocs(query(collection(db, 'users'), limit(500))),
     getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500))),
-    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(200))),
-    getDocs(query(collectionGroup(db, 'comments'), where('isPostPublic', '==', true), limit(500))),
+    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(300))),
     getDocs(query(collection(db, 'reports'), where('status', '==', 'open'), limit(200))),
     getDocs(collection(db, 'siteMusicTracks')),
     getDocs(collection(db, 'siteAmbientTracks')),
     getDocs(query(collection(db, 'adminLogs'), limit(120))),
   ]);
 
+  if (publicPostsRes.status === 'rejected' && usersRes.status === 'rejected') {
+    handleFirestoreError(publicPostsRes.reason, OperationType.LIST, 'diaryEntries');
+  }
+
+  const usersDocs = usersRes.status === 'fulfilled' ? usersRes.value.docs : [];
+  const publicPostsDocs = publicPostsRes.status === 'fulfilled' ? publicPostsRes.value.docs : [];
+  const ownPostsDocs = ownPostsRes.status === 'fulfilled' ? ownPostsRes.value.docs : [];
+  const reportsDocs = reportsRes.status === 'fulfilled' ? reportsRes.value.docs : [];
+  const tracksDocs = tracksRes.status === 'fulfilled' ? tracksRes.value.docs : [];
+  const ambientDocs = ambientRes.status === 'fulfilled' ? ambientRes.value.docs : [];
+  const logsDocs = logsRes.status === 'fulfilled' ? logsRes.value.docs : [];
+
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   let newUsers7d = 0;
-  usersSnap.docs.forEach((d) => {
+  usersDocs.forEach((d) => {
     const ts = Date.parse(toIsoString((d.data() as Record<string, unknown>).createdAt));
     if (!Number.isNaN(ts) && ts >= sevenDaysAgo) newUsers7d += 1;
   });
 
   let totalLikes = 0;
-  publicPostsSnap.docs.forEach((d) => {
-    const likes = (d.data() as Record<string, unknown>).likesCount;
-    if (typeof likes === 'number') totalLikes += likes;
+  let totalComments = 0;
+  publicPostsDocs.forEach((d) => {
+    const data = d.data() as Record<string, unknown>;
+    if (typeof data.likesCount === 'number') totalLikes += data.likesCount;
+    if (typeof data.commentsCount === 'number') totalComments += data.commentsCount;
   });
 
   let ownPrivate = 0;
   let ownDraft = 0;
-  ownPostsSnap.docs.forEach((d) => {
+  ownPostsDocs.forEach((d) => {
     const v = (d.data() as Record<string, unknown>).visibility;
     if (v === 'private') ownPrivate += 1;
     else if (v === 'draft') ownDraft += 1;
   });
 
   let storageBytes = 0;
-  tracksSnap.docs.forEach((d) => {
+  tracksDocs.forEach((d) => {
     const b = (d.data() as Record<string, unknown>).sizeBytes;
     if (typeof b === 'number') storageBytes += b;
   });
-  ambientSnap.docs.forEach((d) => {
+  ambientDocs.forEach((d) => {
     const b = (d.data() as Record<string, unknown>).sizeBytes;
     if (typeof b === 'number') storageBytes += b;
   });
 
-  const recentLogs: AdminLogRow[] = logsSnap.docs
+  const recentLogs: AdminLogRow[] = logsDocs
     .map((d) => {
       const data = d.data() as Record<string, unknown>;
       return {
@@ -2395,16 +2502,16 @@ export async function fetchAdminOverview(adminUid: string): Promise<{
 
   return {
     stats: {
-      totalUsers: usersSnap.size,
+      totalUsers: usersDocs.length,
       newUsers7d,
-      totalPosts: publicPostsSnap.size + ownPrivate + ownDraft,
-      publicPosts: publicPostsSnap.size,
+      totalPosts: publicPostsDocs.length + ownPrivate + ownDraft,
+      publicPosts: publicPostsDocs.length,
       privatePosts: ownPrivate,
       draftPosts: ownDraft,
-      totalComments: commentsSnap.size,
+      totalComments,
       totalLikes,
-      pendingReports: reportsSnap.size,
-      totalMusicTracks: tracksSnap.size + ambientSnap.size,
+      pendingReports: reportsDocs.length,
+      totalMusicTracks: tracksDocs.length + ambientDocs.length,
       storageBytes,
     },
     recentLogs,
@@ -2413,7 +2520,7 @@ export async function fetchAdminOverview(adminUid: string): Promise<{
 
 export async function fetchAdminUsers(search?: string): Promise<AdminUserRow[]> {
   const [usersSnap, publicPostsSnap] = await Promise.all([
-    getDocs(collection(db, 'users')),
+    getDocs(query(collection(db, 'users'), limit(500))),
     getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500))),
   ]);
 
@@ -2531,16 +2638,24 @@ export async function fetchAdminModerationData(
   comments: AdminCommentRow[];
   reports: AdminReportRow[];
 }> {
-  const [usersSnap, publicPostsSnap, ownPostsSnap, commentsSnap, reportsSnap] = await Promise.all([
-    getDocs(collection(db, 'users')),
-    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(300))),
-    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(200))),
-    getDocs(query(collectionGroup(db, 'comments'), where('isPostPublic', '==', true), limit(300))),
+  const [usersRes, publicPostsRes, ownPostsRes, reportsRes] = await Promise.allSettled([
+    getDocs(query(collection(db, 'users'), limit(500))),
+    getDocs(query(collection(db, 'diaryEntries'), where('visibility', '==', 'public'), limit(500))),
+    getDocs(query(collection(db, 'diaryEntries'), where('userId', '==', adminUid), limit(300))),
     getDocs(query(collection(db, 'reports'), limit(200))),
   ]);
 
+  if (publicPostsRes.status === 'rejected' && ownPostsRes.status === 'rejected') {
+    handleFirestoreError(publicPostsRes.reason, OperationType.LIST, 'diaryEntries');
+  }
+
+  const usersDocs = usersRes.status === 'fulfilled' ? usersRes.value.docs : [];
+  const publicPostsDocs = publicPostsRes.status === 'fulfilled' ? publicPostsRes.value.docs : [];
+  const ownPostsDocs = ownPostsRes.status === 'fulfilled' ? ownPostsRes.value.docs : [];
+  const reportsDocs = reportsRes.status === 'fulfilled' ? reportsRes.value.docs : [];
+
   const usersMap = new Map<string, { displayName: string; email: string }>();
-  usersSnap.docs.forEach((d) => {
+  usersDocs.forEach((d) => {
     const data = d.data() as Record<string, unknown>;
     usersMap.set(d.id, {
       displayName: typeof data.displayName === 'string' ? data.displayName : 'Thành viên',
@@ -2558,6 +2673,8 @@ export async function fetchAdminModerationData(
       title: mapped.title,
       content: mapped.content,
       entryDate: mapped.entryDate,
+      createdAt: mapped.createdAt,
+      updatedAt: mapped.updatedAt,
       visibility: mapped.visibility,
       isFeatured: mapped.isFeatured,
       hiddenByAdmin: mapped.hiddenByAdmin,
@@ -2569,10 +2686,15 @@ export async function fetchAdminModerationData(
       authorEmail: author?.email || '',
     });
   };
-  publicPostsSnap.docs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
-  ownPostsSnap.docs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
+  publicPostsDocs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
+  ownPostsDocs.forEach((d) => ingestPost(d.id, d.data() as Record<string, unknown>));
 
-  let posts = Array.from(postMap.values()).sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  const allPosts = Array.from(postMap.values()).sort((a, b) => {
+    if (b.entryDate !== a.entryDate) return b.entryDate.localeCompare(a.entryDate);
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  let posts = allPosts;
   if (params?.visibility) {
     posts = posts.filter((p) => p.visibility === params.visibility);
   }
@@ -2587,26 +2709,47 @@ export async function fetchAdminModerationData(
     );
   }
 
-  const comments: AdminCommentRow[] = commentsSnap.docs
-    .map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const entryId = String(data.entryId || '');
-      const parentPost = postMap.get(entryId);
-      const author = usersMap.get(String(data.userId || ''));
-      return {
-        id: d.id,
-        entry_id: entryId,
-        content: String(data.content || ''),
-        created_at: toIsoString(data.createdAt),
-        author_name:
-          author?.displayName ||
-          (typeof data.authorName === 'string' ? data.authorName : 'Thành viên'),
-        post_title: parentPost?.title || 'Bài viết cộng đồng',
-      };
-    })
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Load comments directly from public post subcollections (avoids unindexed collectionGroup failures)
+  const postsWithComments = allPosts
+    .filter((p) => p.visibility === 'public' && ((p.commentsCount ?? 0) > 0))
+    .slice(0, 40);
 
-  const reports: AdminReportRow[] = reportsSnap.docs
+  const comments: AdminCommentRow[] = [];
+  if (postsWithComments.length > 0) {
+    const commentSnaps = await Promise.allSettled(
+      postsWithComments.map((p) =>
+        getDocs(
+          query(
+            collection(db, 'diaryEntries', p.id, 'comments'),
+            where('isPostPublic', '==', true),
+            limit(50)
+          )
+        )
+      )
+    );
+    commentSnaps.forEach((res) => {
+      if (res.status !== 'fulfilled') return;
+      res.value.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const entryId = String(data.entryId || '');
+        const parentPost = postMap.get(entryId);
+        const author = usersMap.get(String(data.userId || ''));
+        comments.push({
+          id: d.id,
+          entry_id: entryId,
+          content: String(data.content || ''),
+          created_at: toIsoString(data.createdAt),
+          author_name:
+            author?.displayName ||
+            (typeof data.authorName === 'string' ? data.authorName : 'Thành viên'),
+          post_title: parentPost?.title || 'Bài viết cộng đồng',
+        });
+      });
+    });
+    comments.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  const reports: AdminReportRow[] = reportsDocs
     .map((d): AdminReportRow => {
       const data = d.data() as Record<string, unknown>;
       const reporter = usersMap.get(String(data.reporterId || ''));

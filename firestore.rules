@@ -689,11 +689,13 @@ service cloud.firestore {
         allow get: if isValidId(entryId) && isValidId(commentId) && (
           (existing().isPostPublic == true && existing().isHidden == false) ||
           (isSignedIn() && existing().userId == request.auth.uid) ||
+          (isSignedIn() && get(/databases/$(database)/documents/diaryEntries/$(entryId)).data.userId == request.auth.uid) ||
           (isAdmin() && existing().isPostPublic == true)
         );
         allow list: if isValidId(entryId) && (
           (existing().isPostPublic == true && existing().isHidden == false) ||
           (isSignedIn() && existing().userId == request.auth.uid) ||
+          (isSignedIn() && get(/databases/$(database)/documents/diaryEntries/$(entryId)).data.userId == request.auth.uid) ||
           (isAdmin() && existing().isPostPublic == true)
         );
         allow create: if isValidId(entryId) && isValidId(commentId) &&

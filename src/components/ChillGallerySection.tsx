@@ -219,7 +219,7 @@ export const ChillGallerySection = memo(function ChillGallerySection({
                 <h3 className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0] truncate">
                   {photo.title}
                 </h3>
-                <span className="text-[11px] font-medium text-[#1B7A5E] dark:text-[#34B88E] shrink-0">
+                <span className="text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] shrink-0">
                   {photo.moodLabel}
                 </span>
               </div>
@@ -298,7 +298,7 @@ export const ChillGallerySection = memo(function ChillGallerySection({
               <div className="md:col-span-5 p-5 sm:p-7 flex flex-col justify-between gap-5 overflow-y-auto overscroll-contain">
                 <div className="space-y-4 pr-8 md:pr-6">
                   <div className="flex items-center gap-2 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
-                    <span className="font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+                    <span className="font-medium text-[#4C7E6D] dark:text-[#62B89A]">
                       {selectedPhoto.moodLabel}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -326,8 +326,16 @@ export const ChillGallerySection = memo(function ChillGallerySection({
                   <button
                     type="button"
                     onClick={() => {
+                      const chosen = selectedPhoto;
                       setSelectedId(null);
-                      navigate('diary');
+                      navigate('diary', {
+                        prefillPrompt: {
+                          title: chosen.title,
+                          content: `${chosen.journalPrompt}\n\n`,
+                          moods: ['peaceful'],
+                          tags: ['Cảm hứng'],
+                        },
+                      });
                     }}
                     className="px-4 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap"
                   >

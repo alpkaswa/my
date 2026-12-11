@@ -11,10 +11,12 @@ import {
   X,
   Calendar,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatVietnameseDateFull } from '../lib/api';
+import { exportQuoteCardPng } from '../lib/quoteCardExport';
 import {
   deleteDiaryEntry,
   fetchMyDiaryEntries,
@@ -29,7 +31,7 @@ import { getReadingWidthClass } from '../components/PageBackgroundLayer';
 import { RefreshButton } from '../components/RefreshButton';
 
 export function MemoriesPage() {
-  const { user, navigate, readingPrefs, communityVersion, showToast, confirmAction } = useApp();
+  const { user, branding, navigate, readingPrefs, communityVersion, bumpCommunityVersion, showToast, confirmAction } = useApp();
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [onThisDayEntries, setOnThisDayEntries] = useState<DiaryEntry[]>([]);
@@ -45,6 +47,7 @@ export function MemoriesPage() {
 
   const [readingEntry, setReadingEntry] = useState<DiaryEntry | null>(null);
   const [deletedReadingNotice, setDeletedReadingNotice] = useState<string | null>(null);
+  const [exportingCard, setExportingCard] = useState(false);
   const [revealedPrivateIds, setRevealedPrivateIds] = useState<Record<string, boolean>>({});
   const [showShortNotes, setShowShortNotes] = useState(false);
 
@@ -152,6 +155,7 @@ export function MemoriesPage() {
       const updated = await toggleDiaryFavorite(entry.id, !entry.isFavorite);
       setEntries((prev) => prev.map((e) => (e.id === entry.id ? updated : e)));
       if (readingEntry?.id === entry.id) setReadingEntry(updated);
+      bumpCommunityVersion();
       showToast(
         updated.isFavorite ? 'Đã đánh dấu kỷ niệm yêu thích.' : 'Đã bỏ đánh dấu yêu thích.',
         'info'
@@ -172,6 +176,7 @@ export function MemoriesPage() {
         await deleteDiaryEntry(entry.id, user.id);
         setEntries((prev) => prev.filter((e) => e.id !== entry.id));
         if (readingEntry?.id === entry.id) setReadingEntry(null);
+        bumpCommunityVersion();
         showToast('Đã xóa bài nhật ký.', 'info');
       },
     });
@@ -216,8 +221,8 @@ export function MemoriesPage() {
 
       {/* On This Day Spotlight */}
       {onThisDayEntries.length > 0 && (
-        <section className="rounded-2xl bg-[#EBF3F0]/80 dark:bg-[#192823] border border-[#C5DDD3] dark:border-[#2B473D] p-6 sm:p-7">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+        <section className="rounded-2xl bg-[#EAF2EE]/80 dark:bg-[#1D2C27] border border-[#C5DDD3] dark:border-[#2E4A3F] p-6 sm:p-7">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
             <Calendar className="w-4 h-4" />
             <span>Ngày này của những năm trước</span>
           </div>
@@ -230,7 +235,7 @@ export function MemoriesPage() {
                   setDeletedReadingNotice(null);
                   setReadingEntry(item);
                 }}
-                className="text-left p-4 rounded-xl site-paper-sheet site-card-hover border hover:border-[#1B7A5E]/50 transition-all"
+                className="text-left p-4 rounded-xl site-paper-sheet site-card-hover border hover:border-[#4C7E6D]/50 transition-all"
               >
                 <p className="text-xs font-mono-nums text-[#52605A] dark:text-[#9EB0A8]">
                   {formatVietnameseDateFull(item.entryDate)}
@@ -257,7 +262,7 @@ export function MemoriesPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm theo tiêu đề hoặc nội dung..."
-              className="w-full pl-10 pr-4 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#1B7A5E]"
+              className="w-full pl-10 pr-4 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#7E8D86] focus:outline-none focus:border-[#4C7E6D]"
             />
           </div>
 
@@ -319,7 +324,7 @@ export function MemoriesPage() {
               onClick={() => setFavoriteOnly((v) => !v)}
               className={`px-3.5 py-1.5 min-h-[36px] rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                 favoriteOnly
-                  ? 'bg-[#E05A47] text-white border-[#E05A47]'
+                  ? 'bg-[#B55654] text-white border-[#B55654]'
                   : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
               }`}
             >
@@ -356,7 +361,7 @@ export function MemoriesPage() {
                 setToDate('');
                 setFavoriteOnly(false);
               }}
-              className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+              className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
             >
               Xóa bộ lọc
             </button>
@@ -437,7 +442,7 @@ export function MemoriesPage() {
               >
                 <span
                   aria-hidden="true"
-                  style={{ backgroundColor: firstMood ? firstMood.dotColor : '#1B7A5E' }}
+                  style={{ backgroundColor: firstMood ? firstMood.dotColor : '#4C7E6D' }}
                   className="absolute -left-[17px] sm:-left-[23px] top-6 sm:top-7 w-2.5 h-2.5 rounded-full ring-4 ring-[var(--bg-canvas)]"
                 />
 
@@ -462,7 +467,7 @@ export function MemoriesPage() {
                       {entry.tags.length > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-[#1B7A5E] dark:text-[#34B88E]">
+                          <span className="text-[#4C7E6D] dark:text-[#62B89A]">
                             {entry.tags.map((t) => `#${t}`).join(' ')}
                           </span>
                         </>
@@ -480,7 +485,7 @@ export function MemoriesPage() {
                       onClick={() => handleToggleFavorite(entry)}
                       className={`p-2 min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
                         entry.isFavorite
-                          ? 'text-[#E05A47] dark:text-[#F07167] bg-[#FEF2F1] dark:bg-[#3A2020]'
+                          ? 'text-[#B55654] dark:text-[#E58E87] bg-[#FDF5F4] dark:bg-[#332020]'
                           : 'text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
                       }`}
                       aria-label={entry.isFavorite ? 'Bỏ yêu thích' : 'Đánh dấu yêu thích'}
@@ -498,7 +503,7 @@ export function MemoriesPage() {
                     <button
                       type="button"
                       onClick={() => handleDeleteEntry(entry)}
-                      className="p-2 min-w-[40px] min-h-[40px] rounded-xl text-[#D14343] dark:text-[#F07167] hover:bg-[#FEF2F1] dark:hover:bg-[#3A2020] flex items-center justify-center transition-colors"
+                      className="p-2 min-w-[40px] min-h-[40px] rounded-xl text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] flex items-center justify-center transition-colors"
                       aria-label="Xóa nhật ký"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -517,7 +522,7 @@ export function MemoriesPage() {
                       onClick={() =>
                         setRevealedPrivateIds((prev) => ({ ...prev, [entry.id]: true }))
                       }
-                      className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                      className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                     >
                       Hiện nội dung
                     </button>
@@ -553,7 +558,7 @@ export function MemoriesPage() {
                           setDeletedReadingNotice(null);
                           setReadingEntry(entry);
                         }}
-                        className="font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline"
+                        className="font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                       >
                         Đọc toàn bộ
                       </button>
@@ -604,7 +609,7 @@ export function MemoriesPage() {
             >
               {deletedReadingNotice ? (
                 <div className="py-8 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-[#FEF2F1] dark:bg-[#3A2020] text-[#D14343] dark:text-[#F07167] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-full bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87] flex items-center justify-center mx-auto">
                     <AlertCircle className="w-6 h-6" />
                   </div>
                   <div className="space-y-1.5 max-w-md mx-auto">
@@ -690,7 +695,36 @@ export function MemoriesPage() {
                 <span className="text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
                   {readingEntry.tags.map((t) => `#${t}`).join(' ')}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={exportingCard}
+                    onClick={async () => {
+                      setExportingCard(true);
+                      try {
+                        await exportQuoteCardPng({
+                          title: readingEntry.title,
+                          content: readingEntry.content,
+                          authorName: user?.displayName || 'Góc Riêng',
+                          entryDate: readingEntry.entryDate,
+                          moods: readingEntry.moods,
+                          siteName: branding.siteName,
+                        });
+                        showToast('Đã tải xuống thẻ ảnh kỷ niệm PNG.', 'success');
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Không thể xuất thẻ kỷ niệm.',
+                          'error'
+                        );
+                      } finally {
+                        setExportingCard(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>{exportingCard ? 'Đang tạo ảnh...' : 'Tải thẻ ảnh'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleToggleFavorite(readingEntry)}
@@ -698,7 +732,7 @@ export function MemoriesPage() {
                   >
                     <Heart
                       className={`w-3.5 h-3.5 ${
-                        readingEntry.isFavorite ? 'fill-[#E05A47] text-[#E05A47]' : ''
+                        readingEntry.isFavorite ? 'fill-[#C9685D] text-[#C9685D] dark:fill-[#E58E87] dark:text-[#E58E87]' : ''
                       }`}
                     />
                     <span>{readingEntry.isFavorite ? 'Đã thích' : 'Yêu thích'}</span>

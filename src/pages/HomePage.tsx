@@ -12,11 +12,14 @@ import {
   Heart,
   MessageCircle,
   Box,
+  Shuffle,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatVietnameseDateFull } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { fetchCommunityFeed, fetchMyDiaryEntries } from '../lib/firebaseService';
 import {
+  DAILY_QUOTES,
   getQuoteForDate,
   MOOD_MAP,
   type CommunityPost,
@@ -26,6 +29,7 @@ import {
 import { isLikelyTestNoiseEntry } from '../shared/contentFilter';
 import { PublicMediaImage, StaticEditorialImage, UserAvatar } from '../components/AuthMedia';
 import { ChillGallerySection } from '../components/ChillGallerySection';
+import { MindfulRitualsSection } from '../components/MindfulRitualsSection';
 import { RefreshButton } from '../components/RefreshButton';
 
 function getCalmSalutation(hour: number): string {
@@ -52,13 +56,16 @@ export function HomePage() {
     refreshSiteMusic,
     refreshAmbientMusic,
     refreshNotifications,
+    openCommunityPost,
   } = useApp();
 
   const [now] = useState(() => new Date());
+  const [quoteShift, setQuoteShift] = useState(0);
   const [recentEntries, setRecentEntries] = useState<DiaryEntry[]>([]);
   const [communityHighlights, setCommunityHighlights] = useState<CommunityPost[]>([]);
   const [loadingPersonal, setLoadingPersonal] = useState(false);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
+  const [communityError, setCommunityError] = useState<string | null>(null);
 
   const communitySeqRef = useRef(0);
   const personalSeqRef = useRef(0);
@@ -66,6 +73,7 @@ export function HomePage() {
   const fetchCommunityHighlights = useCallback(
     async (silent = false, options?: { throwOnError?: boolean }) => {
       const reqSeq = ++communitySeqRef.current;
+      setCommunityError(null);
       if (!silent) {
         setCommunityHighlights((prev) => {
           if (prev.length === 0) setLoadingCommunity(true);
@@ -82,6 +90,9 @@ export function HomePage() {
         setCommunityHighlights(res.posts);
       } catch (err) {
         if (reqSeq !== communitySeqRef.current) return;
+        setCommunityError(
+          getFriendlyFirebaseErrorMessage(err, 'Không thể tải bài viết cộng đồng.')
+        );
         if (options?.throwOnError) throw err;
       } finally {
         if (reqSeq === communitySeqRef.current) setLoadingCommunity(false);
@@ -149,7 +160,9 @@ export function HomePage() {
   ]);
 
   const hasCustomBg = appearance.homeBgType !== 'default';
-  const quote = getQuoteForDate(now);
+  const baseQuote = getQuoteForDate(now);
+  const baseIndex = DAILY_QUOTES.findIndex((q) => q.text === baseQuote.text);
+  const quote = DAILY_QUOTES[((baseIndex >= 0 ? baseIndex : 0) + quoteShift) % DAILY_QUOTES.length];
   const salutation = getCalmSalutation(now.getHours());
   const dateLabel = now.toLocaleDateString('vi-VN', {
     weekday: 'long',
@@ -215,8 +228,16 @@ export function HomePage() {
               <p className="font-serif-display italic text-base sm:text-lg leading-relaxed text-[#18221E] dark:text-[#EEF3F0]">
                 “{quote.text}”
               </p>
-              <footer className="mt-2 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
-                {quote.author}
+              <footer className="mt-2 flex items-center justify-between gap-3 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                <span>{quote.author}</span>
+                <button
+                  type="button"
+                  onClick={() => setQuoteShift((s) => s + 1)}
+                  className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
+                >
+                  <Shuffle className="w-3 h-3" />
+                  <span>Đổi câu khác</span>
+                </button>
               </footer>
             </blockquote>
           </div>
@@ -237,7 +258,7 @@ export function HomePage() {
               onClick={() => navigate('voice')}
               className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
             >
-              <Mic className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />
+              <Mic className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
               <span>Ghi âm giọng nói</span>
             </button>
 
@@ -264,7 +285,7 @@ export function HomePage() {
               onClick={() => navigate('sanctuary3d')}
               className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl border site-hairline bg-[#EEF4F0]/80 dark:bg-[#1B2522] hover:bg-[#E2EDE7] dark:hover:bg-[#24322E] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
             >
-              <Box className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />
+              <Box className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
               <span>Không gian 3D</span>
             </button>
           </div>
@@ -317,7 +338,7 @@ export function HomePage() {
                     : 'Chưa có nhạc công khai'}
               </p>
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] truncate inline-flex items-center gap-1">
-                <Music className="w-3 h-3 shrink-0 text-[#1B7A5E] dark:text-[#34B88E]" />
+                <Music className="w-3 h-3 shrink-0 text-[#4C7E6D] dark:text-[#62B89A]" />
                 <span>
                   {currentTrack ? currentTrack.artist : 'Trình phát nhạc ở góc dưới'}
                 </span>
@@ -360,7 +381,7 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => navigate('community')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline whitespace-nowrap min-h-[36px]"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap min-h-[36px]"
           >
             <span>Xem tất cả</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -375,6 +396,19 @@ export function HomePage() {
                 className="h-36 rounded-2xl bg-[#EBF0ED]/80 dark:bg-[#222B28] animate-pulse"
               />
             ))}
+          </div>
+        ) : communityError && communityHighlights.length === 0 ? (
+          <div className="py-8 text-center space-y-3">
+            <p className="text-sm text-[#B55654] dark:text-[#E58E87]">
+              {communityError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void fetchCommunityHighlights(false)}
+              className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium transition-colors"
+            >
+              Thử lại
+            </button>
           </div>
         ) : communityHighlights.length === 0 ? (
           <div className="py-8 text-center">
@@ -405,7 +439,7 @@ export function HomePage() {
               return (
                 <article
                   key={post.id}
-                  onClick={() => navigate('community')}
+                  onClick={() => openCommunityPost(post.id)}
                   className="group cursor-pointer py-5 first:pt-0 last:pb-0 md:py-0 md:px-6 md:first:pl-0 md:last:pr-0 flex flex-col justify-between gap-4 rounded-xl transition-colors"
                 >
                   <div>
@@ -424,7 +458,7 @@ export function HomePage() {
                         {post.entryDate.split('-').reverse().join('/')}
                       </span>
                     </div>
-                    <h3 className="mt-3 font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#1B7A5E] dark:group-hover:text-[#34B88E] transition-colors line-clamp-2">
+                    <h3 className="mt-3 font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] group-hover:text-[#4C7E6D] dark:group-hover:text-[#62B89A] transition-colors line-clamp-2">
                       {post.title}
                     </h3>
                     <p className="mt-2 text-sm text-[#52605A] dark:text-[#9EB0A8] line-clamp-3 leading-relaxed">
@@ -445,7 +479,7 @@ export function HomePage() {
                     </span>
                     <span className="inline-flex items-center gap-3 font-mono-nums shrink-0">
                       <span className="inline-flex items-center gap-1">
-                        <Heart className="w-3.5 h-3.5 text-[#E05A47]" />
+                        <Heart className="w-3.5 h-3.5 text-[#C9685D] dark:text-[#E58E87]" />
                         {post.likesCount}
                       </span>
                       <span className="inline-flex items-center gap-1">
@@ -479,7 +513,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('dashboard')}
-                className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline whitespace-nowrap"
+                className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
               >
                 Xem thống kê
               </button>
@@ -507,7 +541,7 @@ export function HomePage() {
                   onClick={() => navigate('diary')}
                   className="px-4 py-2.5 min-h-[42px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] inline-flex items-center gap-2 transition-colors"
                 >
-                  <PenLine className="w-3.5 h-3.5 text-[#1B7A5E] dark:text-[#34B88E]" />
+                  <PenLine className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
                   <span>Ghi cảm xúc hôm nay</span>
                 </button>
               </div>
@@ -553,7 +587,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('memories')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E] hover:underline whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
               >
                 <span>Tất cả kỷ niệm</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -617,7 +651,7 @@ export function HomePage() {
                           <span
                             className={`inline-flex items-center gap-1 ${
                               entry.visibility === 'public'
-                                ? 'text-[#1B7A5E] dark:text-[#34B88E] font-medium'
+                                ? 'text-[#4C7E6D] dark:text-[#62B89A] font-medium'
                                 : ''
                             }`}
                           >
@@ -659,7 +693,7 @@ export function HomePage() {
           } flex flex-col md:flex-row items-start md:items-center justify-between gap-6`}
         >
           <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+            <p className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
               Góc riêng tư
             </p>
             <h2 className="font-serif-display text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -679,6 +713,9 @@ export function HomePage() {
           </button>
         </section>
       )}
+
+      {/* Interactive Mindful Breathing & Gratitude Jar */}
+      <MindfulRitualsSection hasCustomBg={hasCustomBg} recentEntries={cleanRecentEntries} />
 
       {/* Pinterest-Style Chill Gallery */}
       <ChillGallerySection hasCustomBg={hasCustomBg} />

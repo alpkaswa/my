@@ -14,6 +14,8 @@ import {
   fetchUserNotificationsOnce,
   markAllNotificationsReadDocs,
   markNotificationReadDoc,
+  subscribeAdminDiarySignal,
+  subscribeMyDiarySignal,
   subscribePublicAmbientTracks,
   subscribePublicFeedSignal,
   subscribePublicMusicTracks,
@@ -30,6 +32,8 @@ import {
   FONT_OPTIONS,
   THEME_PRESETS,
   type AppNotification,
+  type FontOptionId,
+  type MoodId,
   type NotificationPreferences,
   type ReadingPreferences,
   type SiteAmbientTrack,
@@ -69,6 +73,13 @@ interface ConfirmOptions {
   onConfirm: () => Promise<void> | void;
 }
 
+export interface DiaryPrefillPayload {
+  title?: string;
+  content?: string;
+  moods?: MoodId[];
+  tags?: string[];
+}
+
 interface AppContextValue {
   user: UserProfile | null;
   authLoading: boolean;
@@ -76,12 +87,19 @@ interface AppContextValue {
   currentPage: PageId;
   navigate: (
     page: PageId,
-    opts?: { editEntryId?: string | null; prefillDate?: string | null; profileUserId?: string | null }
+    opts?: {
+      editEntryId?: string | null;
+      prefillDate?: string | null;
+      profileUserId?: string | null;
+      prefillPrompt?: DiaryPrefillPayload | null;
+    }
   ) => void;
   editEntryId: string | null;
   setEditEntryId: (id: string | null) => void;
   prefillDate: string | null;
   setPrefillDate: (date: string | null) => void;
+  diaryPrefill: DiaryPrefillPayload | null;
+  setDiaryPrefill: (payload: DiaryPrefillPayload | null) => void;
   profileUserId: string | null;
   authModalOpen: boolean;
   authModalReason: string | null;
@@ -144,6 +162,7 @@ interface AppContextValue {
   openCommunityPost: (postId: string, commentId?: string | null) => void;
   clearPendingPostTarget: () => void;
   communityVersion: number;
+  bumpCommunityVersion: () => void;
   musicVersion: number;
   siteVersion: number;
   profileVersion: number;
@@ -243,6 +262,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [currentPage, setCurrentPage] = useState<PageId>('home');
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
   const [prefillDate, setPrefillDate] = useState<string | null>(null);
+  const [diaryPrefill, setDiaryPrefill] = useState<DiaryPrefillPayload | null>(null);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -251,11 +271,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [readingPanelOpen, setReadingPanelOpen] = useState(false);
 
-  const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>(() => {
+  const [guestThemeOverride, setGuestThemeOverride] = useState<'light' | 'dark' | null>(() => {
     try {
-      return localStorage.getItem(LOCAL_THEME_KEY) === 'dark' ? 'dark' : 'light';
+      const stored = localStorage.getItem(LOCAL_THEME_KEY);
+      return stored === 'light' || stored === 'dark' ? stored : null;
     } catch {
-      return 'light';
+      return null;
     }
   });
 
@@ -286,11 +307,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [confirmBusy, confirmState]);
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [pendingPostTarget, setPendingPostTarget] = useState<{
     postId: string;
     commentId?: string | null;
+  } | null>(null);
+  const pendingNavRef = useRef<{
+    page: PageId;
+    opts?: {
+      editEntryId?: string | null;
+      prefillDate?: string | null;
+      profileUserId?: string | null;
+      prefillPrompt?: DiaryPrefillPayload | null;
+    };
   } | null>(null);
   const soundEnabledRef = useRef(DEFAULT_NOTIFICATION_PREFS.soundEnabled);
   const notifPrefsRef = useRef<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
@@ -370,9 +403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const activeTheme: 'light' | 'dark' = user
     ? user.theme
-    : THEME_PRESETS[appearance.preset]?.isDark
-      ? 'dark'
-      : guestTheme;
+    : guestThemeOverride ?? (THEME_PRESETS[appearance.preset]?.isDark ? 'dark' : 'light');
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', activeTheme === 'dark');
@@ -395,8 +426,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         'color-mix(in srgb, var(--bg-canvas) 91%, var(--accent-sage-deep) 9%)'
       );
       root.style.setProperty('--text-primary', appearance.textColor || '#18221E');
-      root.style.setProperty('--btn-bg', appearance.buttonColor || '#1B7A5E');
-      root.style.setProperty('--accent-sage-deep', appearance.primaryColor || '#1B7A5E');
+      root.style.setProperty('--btn-bg', appearance.buttonColor || '#4C7E6D');
+      root.style.setProperty('--accent-sage-deep', appearance.primaryColor || '#4C7E6D');
       root.style.setProperty('--border-hairline', appearance.borderColor || '#DCE4DF');
     } else {
       root.style.removeProperty('--bg-canvas');
@@ -561,14 +592,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (opts?: { silent?: boolean; throwOnError?: boolean }) => {
       if (!user) {
         setNotifications([]);
-        setUnreadNotificationCount(0);
         return;
       }
       if (!opts?.silent) setNotificationsLoading(true);
       try {
         const res = await fetchUserNotificationsOnce(user.id, 120);
         setNotifications(res.notifications);
-        setUnreadNotificationCount(res.unreadCount);
       } catch (err) {
         if (opts?.throwOnError) throw err;
       } finally {
@@ -586,7 +615,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!fbUser) {
         setUser(null);
         setNotifications([]);
-        setUnreadNotificationCount(0);
         setReadingPrefs(getStoredGuestReadingPrefs());
         setAuthLoading(false);
         return;
@@ -656,22 +684,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const unsubCommunity = subscribePublicFeedSignal(
-      () => {
-        setCommunityVersion((v) => v + 1);
-        setProfileVersion((v) => v + 1);
-      },
-      () => {
-        // Ignore transient Firestore listener error on community feed signal
-      }
-    );
-
     const handleOnline = () => {
       setIsOnline(true);
       void refreshSiteConfig();
       void refreshSiteMusic();
       void refreshAmbientMusic();
       setCommunityVersion((v) => v + 1);
+      setProfileVersion((v) => v + 1);
     };
     const handleOffline = () => setIsOnline(false);
 
@@ -682,11 +701,92 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubSite();
       unsubMusic();
       unsubAmbient();
-      unsubCommunity();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
   }, [applyAmbientList, applyMusicList, refreshAmbientMusic, refreshSiteConfig, refreshSiteMusic]);
+
+  // Resilient real-time listener for public community feed (re-attaches on auth changes & transient errors)
+  useEffect(() => {
+    let active = true;
+    let unsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryDelay = 1500;
+
+    const attach = () => {
+      if (!active) return;
+      unsub?.();
+      unsub = subscribePublicFeedSignal(
+        () => {
+          retryDelay = 1500;
+          setCommunityVersion((v) => v + 1);
+          setProfileVersion((v) => v + 1);
+        },
+        () => {
+          if (!active) return;
+          if (retryTimer !== null) window.clearTimeout(retryTimer);
+          const delay = retryDelay;
+          retryDelay = Math.min(8000, Math.round(retryDelay * 1.6));
+          retryTimer = window.setTimeout(() => {
+            if (!active) return;
+            attach();
+            setCommunityVersion((v) => v + 1);
+            setProfileVersion((v) => v + 1);
+          }, delay);
+        }
+      );
+    };
+
+    attach();
+
+    return () => {
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      unsub?.();
+    };
+  }, [user?.id]);
+
+  const bumpCommunityVersion = useCallback(() => {
+    setCommunityVersion((v) => v + 1);
+    setProfileVersion((v) => v + 1);
+  }, []);
+
+  // Real-time Firestore listeners for the signed-in user's own diary entries & Admin sync signals
+  useEffect(() => {
+    if (authLoading || !user?.id) return;
+
+    const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      subscribeMyDiarySignal(
+        user.id,
+        () => {
+          setCommunityVersion((v) => v + 1);
+        },
+        () => {
+          // Ignore transient listener error on user diary entries
+        }
+      )
+    );
+
+    if (user.role === 'admin') {
+      unsubs.push(
+        subscribeAdminDiarySignal(
+          () => {
+            setCommunityVersion((v) => v + 1);
+            setProfileVersion((v) => v + 1);
+          },
+          () => {
+            // Ignore transient listener error on admin signal
+          }
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authLoading, user?.id, user?.role]);
 
   // Real-time Firestore listener for authenticated user notifications (only after auth resolved)
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
@@ -703,7 +803,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       user.id,
       (items, unreadCount) => {
         setNotifications(items);
-        setUnreadNotificationCount(unreadCount);
         setNotificationsLoading(false);
 
         if (!notifInitRef.current) {
@@ -774,10 +873,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const navigate = useCallback(
     (
       page: PageId,
-      opts?: { editEntryId?: string | null; prefillDate?: string | null; profileUserId?: string | null }
+      opts?: {
+        editEntryId?: string | null;
+        prefillDate?: string | null;
+        profileUserId?: string | null;
+        prefillPrompt?: DiaryPrefillPayload | null;
+      }
     ) => {
       const privatePages: PageId[] = ['diary', 'voice', 'dashboard', 'memories', 'account', 'admin'];
       if (!user && privatePages.includes(page)) {
+        pendingNavRef.current = { page, opts };
         setAuthModalReason('Đăng nhập bằng Google để viết nhật ký và lưu giữ kỷ niệm riêng tư.');
         setAuthModalOpen(true);
         return;
@@ -795,6 +900,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (opts && 'prefillDate' in opts) {
         setPrefillDate(opts.prefillDate ?? null);
       }
+      if (opts && 'prefillPrompt' in opts) {
+        setDiaryPrefill(opts.prefillPrompt ?? null);
+      } else if (page !== 'diary') {
+        setDiaryPrefill(null);
+      }
       if (opts && 'profileUserId' in opts) {
         setProfileUserId(opts.profileUserId ?? null);
       }
@@ -809,12 +919,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const openAuthModal = useCallback((reason?: string, mode: 'login' | 'register' = 'login') => {
+    pendingNavRef.current = null;
     setAuthModalReason(reason || null);
     setAuthModalInitialMode(mode);
     setAuthModalOpen(true);
   }, []);
 
   const closeAuthModal = useCallback(() => {
+    pendingNavRef.current = null;
     setAuthModalOpen(false);
     setAuthModalReason(null);
   }, []);
@@ -839,6 +951,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthModalReason(null);
       setCommunityVersion((v) => v + 1);
       setProfileVersion((v) => v + 1);
+
+      const pending = pendingNavRef.current;
+      pendingNavRef.current = null;
+      if (pending) {
+        const { page, opts } = pending;
+        if (page === 'admin' && profile.role !== 'admin') {
+          showToast('Chỉ Quản trị viên mới có quyền truy cập khu vực này.', 'error');
+        } else {
+          if (opts && 'editEntryId' in opts) {
+            setEditEntryId(opts.editEntryId ?? null);
+          } else if (page !== 'diary') {
+            setEditEntryId(null);
+          }
+          if (opts && 'prefillDate' in opts) {
+            setPrefillDate(opts.prefillDate ?? null);
+          }
+          if (opts && 'prefillPrompt' in opts) {
+            setDiaryPrefill(opts.prefillPrompt ?? null);
+          } else if (page !== 'diary') {
+            setDiaryPrefill(null);
+          }
+          if (opts && 'profileUserId' in opts) {
+            setProfileUserId(opts.profileUserId ?? null);
+          }
+          setCurrentPage(page);
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+      }
+
       showToast(`Chào mừng ${profile.displayName} đã trở về.`, 'success');
     } catch (err) {
       throw new Error(getFriendlyFirebaseErrorMessage(err, 'Không thể đăng nhập bằng Google.'));
@@ -851,9 +992,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    pendingNavRef.current = null;
     setUser(null);
     setNotifications([]);
-    setUnreadNotificationCount(0);
     setEditEntryId(null);
     setReadingPrefs(getStoredGuestReadingPrefs());
     setCurrentPage((prev) =>
@@ -867,7 +1008,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const markNotificationRead = useCallback(
     async (id: string) => {
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-      setUnreadNotificationCount((c) => Math.max(0, c - 1));
       try {
         await markNotificationReadDoc(id);
       } catch {
@@ -880,7 +1020,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const markAllNotificationsRead = useCallback(async () => {
     if (!user) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadNotificationCount(0);
     try {
       await markAllNotificationsReadDocs(user.id);
     } catch {
@@ -890,15 +1029,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteNotification = useCallback(
     async (id: string) => {
-      let wasUnread = false;
-      setNotifications((prev) => {
-        const target = prev.find((n) => n.id === id);
-        if (target && !target.isRead) wasUnread = true;
-        return prev.filter((n) => n.id !== id);
-      });
-      if (wasUnread) {
-        setUnreadNotificationCount((c) => Math.max(0, c - 1));
-      }
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
       try {
         await deleteNotificationDoc(id);
       } catch {
@@ -941,8 +1072,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTheme = useCallback(async () => {
     if (!user) {
-      const next = guestTheme === 'dark' ? 'light' : 'dark';
-      setGuestTheme(next);
+      const next = activeTheme === 'dark' ? 'light' : 'dark';
+      setGuestThemeOverride(next);
       try {
         localStorage.setItem(LOCAL_THEME_KEY, next);
       } catch {
@@ -958,7 +1089,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       showToast('Không thể lưu chế độ giao diện.', 'error');
     }
-  }, [guestTheme, showToast, user]);
+  }, [activeTheme, showToast, user]);
 
   const updateReadingPrefs = useCallback(
     async (next: ReadingPreferences) => {
@@ -1312,6 +1443,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setEditEntryId,
       prefillDate,
       setPrefillDate,
+      diaryPrefill,
+      setDiaryPrefill,
       profileUserId,
       authModalOpen,
       authModalReason,
@@ -1374,6 +1507,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openCommunityPost,
       clearPendingPostTarget,
       communityVersion,
+      bumpCommunityVersion,
       musicVersion,
       siteVersion,
       profileVersion,
@@ -1395,6 +1529,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authModalReason,
       avatarModalOpen,
       branding,
+      bumpCommunityVersion,
       clearPendingPostTarget,
       closeAuthModal,
       closeAvatarModal,
@@ -1404,6 +1539,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       currentTrack,
       cycleRepeatMode,
       deleteNotification,
+      diaryPrefill,
       editEntryId,
       hasAdmin,
       isOnline,
@@ -1475,7 +1611,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           role="status"
           className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#18221E] text-[#F6F8F7] text-xs font-medium shadow-lg flex items-center gap-2 max-w-[calc(100vw-2rem)] text-center"
         >
-          <WifiOff className="w-3.5 h-3.5 text-[#F07167] shrink-0" />
+          <WifiOff className="w-3.5 h-3.5 text-[#E58E87] shrink-0" />
           <span>Mất kết nối mạng — dữ liệu sẽ tự đồng bộ khi có mạng trở lại.</span>
         </div>
       )}
@@ -1527,8 +1663,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-md shadow-black/5 text-sm text-[#18221E] dark:text-[#EEF3F0]"
             >
-              {t.type === 'success' && <CheckCircle2 className="w-4 h-4 text-[#1B7A5E] dark:text-[#34B88E] shrink-0" />}
-              {t.type === 'error' && <AlertCircle className="w-4 h-4 text-[#D14343] dark:text-[#F07167] shrink-0" />}
+              {t.type === 'success' && <CheckCircle2 className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />}
+              {t.type === 'error' && <AlertCircle className="w-4 h-4 text-[#B55654] dark:text-[#E58E87] shrink-0" />}
               {t.type === 'info' && <Info className="w-4 h-4 text-[#4879BF] dark:text-[#78A7EB] shrink-0" />}
               <span className="flex-1 leading-snug">{t.message}</span>
               <button
@@ -1587,13 +1723,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     try {
                       await confirmState.onConfirm();
                       setConfirmState(null);
+                    } catch (err) {
+                      showToast(
+                        getFriendlyFirebaseErrorMessage(err, 'Không thể hoàn tất thao tác.'),
+                        'error'
+                      );
                     } finally {
                       setConfirmBusy(false);
                     }
                   }}
                   className={`px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-white transition-colors whitespace-nowrap active:scale-[0.98] ${
                     confirmState.dangerous
-                      ? 'bg-[#D14343] hover:bg-[#B83232]'
+                      ? 'bg-[#B55654] hover:bg-[#A54B49]'
                       : 'site-btn-primary'
                   } disabled:opacity-60`}
                 >

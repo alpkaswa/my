@@ -84,9 +84,9 @@ export function RefreshButton({
           : 'px-3.5 py-2 min-h-[40px] text-xs font-medium'
       } ${
         status === 'success'
-          ? 'border-[#1B7A5E]/45 bg-[#E6F4EF] dark:bg-[#1A332B] text-[#1B7A5E] dark:text-[#34B88E]'
+          ? 'border-[#4C7E6D]/45 bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
           : status === 'error'
-            ? 'border-[#D14343]/45 bg-[#FEF2F1] dark:bg-[#3A2020] text-[#D14343] dark:text-[#F07167]'
+            ? 'border-[#B55654]/45 bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
             : 'site-hairline bg-white/95 dark:bg-[#19201E] text-[#2F3E38] dark:text-[#D9E3DE] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
       } ${className}`}
     >
@@ -95,7 +95,7 @@ export function RefreshButton({
       ) : (
         <RefreshCw
           className={`${compact ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5'} shrink-0 ${
-            status === 'loading' ? 'animate-spin text-[#1B7A5E] dark:text-[#34B88E]' : ''
+            status === 'loading' ? 'animate-spin text-[#4C7E6D] dark:text-[#62B89A]' : ''
           }`}
         />
       )}

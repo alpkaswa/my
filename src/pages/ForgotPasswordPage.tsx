@@ -42,7 +42,7 @@ export function ForgotPasswordPage() {
       </div>
 
       <section className="site-paper-sheet rounded-2xl border p-6 sm:p-9 shadow-sm space-y-6">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#1B7A5E] dark:text-[#34B88E]">
+        <div className="flex items-center gap-2 text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
           <ShieldCheck className="w-4 h-4 shrink-0" />
           <span>{branding.siteName} · Bảo mật Google</span>
         </div>

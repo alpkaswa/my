@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { fetchMediaImageUrl } from '../lib/firebaseMedia';
 
@@ -13,6 +13,7 @@ export function ProtectedImage({ mediaId, alt, className = '', thumb = false }: 
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -38,6 +39,18 @@ export function ProtectedImage({ mediaId, alt, className = '', thumb = false }: 
     };
   }, [mediaId, thumb]);
 
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!src || !img) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoaded(true);
+      } else {
+        setFailed(true);
+      }
+    }
+  }, [src]);
+
   if (failed) {
     return (
       <div
@@ -60,6 +73,7 @@ export function ProtectedImage({ mediaId, alt, className = '', thumb = false }: 
 
   return (
     <img
+      ref={imgRef}
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
@@ -130,10 +144,21 @@ export function StaticEditorialImage({
 }: StaticEditorialImageProps) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setFailed(false);
-    setLoaded(false);
+    const img = imgRef.current;
+    if (img && img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoaded(true);
+      } else {
+        setLoaded(false);
+        setFailed(true);
+      }
+    } else {
+      setLoaded(false);
+    }
   }, [src]);
 
   if (failed) {
@@ -148,6 +173,7 @@ export function StaticEditorialImage({
 
   return (
     <img
+      ref={imgRef}
       src={src}
       alt={alt}
       loading={loading}
