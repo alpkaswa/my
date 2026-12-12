@@ -13,17 +13,26 @@ import {
   Camera,
   ArrowRight,
   AlertCircle,
+  MessageSquare,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatVietnameseDateFull } from '../lib/api';
+import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import {
   fetchCommunityPostDetail,
+  fetchProfileConnections,
   fetchPublicProfile,
   toggleFollowUser,
   updateMyProfile,
 } from '../lib/firebaseService';
-import { MOOD_MAP, type CommunityPost, type PublicProfileData } from '../shared/moods';
+import {
+  MOOD_MAP,
+  type CommunityPost,
+  type PublicMemberSummary,
+  type PublicProfileData,
+} from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
 import { getReadingWidthClass } from '../components/PageBackgroundLayer';
 import { RefreshButton } from '../components/RefreshButton';
@@ -42,6 +51,8 @@ export function ProfilePage() {
     profileVersion,
     refreshSiteConfig,
     refreshSiteMusic,
+    openMessages,
+    unreadMessageCount,
     showToast,
   } = useApp();
 
@@ -59,6 +70,10 @@ export function ProfilePage() {
   const [readingPost, setReadingPost] = useState<CommunityPost | null>(null);
   const [deletedReadingNotice, setDeletedReadingNotice] = useState<string | null>(null);
 
+  const [connectionsKind, setConnectionsKind] = useState<'followers' | 'following' | null>(null);
+  const [connectionsList, setConnectionsList] = useState<PublicMemberSummary[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
+
   const profileReqSeqRef = useRef(0);
   const editingBioRef = useRef(false);
   const readingPostIdRef = useRef<string | null>(null);
@@ -71,21 +86,33 @@ export function ProfilePage() {
     readingPostIdRef.current = readingPost?.id ?? null;
   }, [readingPost?.id]);
 
-  useBodyScrollLock(Boolean(readingPost));
+  useEffect(() => {
+    setConnectionsKind(null);
+    setConnectionsList([]);
+    setReadingPost(null);
+    setDeletedReadingNotice(null);
+    setEditingBio(false);
+  }, [targetId]);
+
+  useBodyScrollLock(Boolean(readingPost || connectionsKind));
 
   useEffect(() => {
-    if (!readingPost) return;
+    if (!readingPost && !connectionsKind) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setReadingPost(null);
-        setDeletedReadingNotice(null);
+        if (connectionsKind) {
+          setConnectionsKind(null);
+        } else {
+          setReadingPost(null);
+          setDeletedReadingNotice(null);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [readingPost]);
+  }, [connectionsKind, readingPost]);
 
   const hasCustomBg = appearance.useSharedBg && appearance.homeBgType !== 'default';
 
@@ -237,6 +264,24 @@ export function ProfilePage() {
     }
   };
 
+  const openConnectionsModal = async (kind: 'followers' | 'following') => {
+    if (!profile) return;
+    setConnectionsKind(kind);
+    setConnectionsList([]);
+    setConnectionsLoading(true);
+    try {
+      const list = await fetchProfileConnections(profile.id, kind);
+      setConnectionsList(list);
+    } catch (err) {
+      showToast(
+        getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách kết nối.'),
+        'error'
+      );
+    } finally {
+      setConnectionsLoading(false);
+    }
+  };
+
   const handleSaveOwnProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -352,8 +397,21 @@ export function ProfilePage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => openMessages()}
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>Tin nhắn</span>
+                    {unreadMessageCount > 0 && (
+                      <span className="font-mono-nums font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
+                        ({unreadMessageCount})
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
                     onClick={openAvatarModal}
-                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
                   >
                     <Camera className="w-3.5 h-3.5 text-[#52605A] dark:text-[#9EB0A8]" />
                     <span>Đổi ảnh đại diện</span>
@@ -361,7 +419,7 @@ export function ProfilePage() {
                   <button
                     type="button"
                     onClick={() => setEditingBio((v) => !v)}
-                    className="px-4 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                    className="px-4 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
                   >
                     <Edit3 className="w-3.5 h-3.5 text-[#52605A] dark:text-[#9EB0A8]" />
                     <span>{editingBio ? 'Đóng chỉnh sửa' : 'Chỉnh sửa hồ sơ'}</span>
@@ -376,28 +434,44 @@ export function ProfilePage() {
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  disabled={followBusy}
-                  onClick={handleToggleFollow}
-                  className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap ${
-                    profile.isFollowing
-                      ? 'border site-hairline bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632]'
-                      : 'site-btn-primary'
-                  }`}
-                >
-                  {profile.isFollowing ? (
-                    <>
-                      <UserCheck className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
-                      <span>Đang theo dõi</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Theo dõi</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openMessages({
+                        id: profile.id,
+                        displayName: profile.displayName,
+                        avatarId: profile.avatarId,
+                      })
+                    }
+                    className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Nhắn tin</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={followBusy}
+                    onClick={handleToggleFollow}
+                    className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap ${
+                      profile.isFollowing
+                        ? 'border site-hairline bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632]'
+                        : 'border site-hairline text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                    }`}
+                  >
+                    {profile.isFollowing ? (
+                      <>
+                        <UserCheck className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                        <span>Đang theo dõi</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                        <span>Theo dõi</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -416,18 +490,26 @@ export function ProfilePage() {
                 </strong>{' '}
                 bài viết công khai
               </span>
-              <span>
+              <button
+                type="button"
+                onClick={() => openConnectionsModal('followers')}
+                className="text-left hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:underline transition-colors"
+              >
                 <strong className="font-mono-nums text-sm text-[#18221E] dark:text-[#EEF3F0]">
                   {profile.followersCount}
                 </strong>{' '}
                 người theo dõi
-              </span>
-              <span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openConnectionsModal('following')}
+                className="text-left hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:underline transition-colors"
+              >
                 Đang theo dõi{' '}
                 <strong className="font-mono-nums text-sm text-[#18221E] dark:text-[#EEF3F0]">
                   {profile.followingCount}
                 </strong>
-              </span>
+              </button>
             </div>
           </div>
         </div>
@@ -671,6 +753,114 @@ export function ProfilePage() {
                   )}
                 </>
               )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Followers / Following Modal */}
+      <AnimatePresence>
+        {connectionsKind && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => setConnectionsKind(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.985 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#19201E] border site-hairline shadow-xl shadow-black/15 overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b site-hairline flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                  <h3 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] truncate">
+                    {connectionsKind === 'followers' ? 'Người theo dõi' : 'Đang theo dõi'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConnectionsKind(null)}
+                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                  aria-label="Đóng danh sách"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto overscroll-contain p-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                {connectionsLoading ? (
+                  <p className="py-8 text-center text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                    Đang tải danh sách...
+                  </p>
+                ) : connectionsList.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                    {connectionsKind === 'followers'
+                      ? 'Chưa có người theo dõi nào.'
+                      : 'Chưa theo dõi thành viên nào.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y site-hairline">
+                    {connectionsList.map((member) => (
+                      <li
+                        key={member.id}
+                        className="py-2.5 px-1.5 flex items-center justify-between gap-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConnectionsKind(null);
+                            navigate('profile', { profileUserId: member.id });
+                          }}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+                        >
+                          <UserAvatar
+                            avatarId={member.avatarId}
+                            name={member.displayName}
+                            sizeClass="w-10 h-10"
+                            thumb
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] truncate group-hover:underline">
+                              {member.displayName}
+                            </p>
+                            {member.bio && (
+                              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] truncate">
+                                {member.bio}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                        {member.id !== user?.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConnectionsKind(null);
+                              openMessages({
+                                id: member.id,
+                                displayName: member.displayName,
+                                avatarId: member.avatarId,
+                              });
+                            }}
+                            className="px-3 py-1.5 min-h-[36px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                            <span>Nhắn tin</span>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </motion.div>
           </motion.div>
         )}

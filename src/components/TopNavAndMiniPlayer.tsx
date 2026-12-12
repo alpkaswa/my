@@ -30,6 +30,7 @@ import {
   X,
   AudioLines,
   RotateCcw,
+  MessageSquare,
 } from 'lucide-react';
 import { useApp, useAudioProgress, type PageId } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -116,6 +117,9 @@ export function TopNavAndMiniPlayer() {
     logout,
     readingPanelOpen,
     setReadingPanelOpen,
+    messagesOpen,
+    unreadMessageCount,
+    openMessages,
     siteTracks,
     sitePlaylists,
     currentTrack,
@@ -216,6 +220,16 @@ export function TopNavAndMiniPlayer() {
     setMobilePlayerOpen(false);
     setMobileAmbientOpen(false);
   }, [readingPanelOpen]);
+
+  useEffect(() => {
+    if (!messagesOpen) return;
+    setAccountMenuOpen(false);
+    setPlaylistOpen(false);
+    setAmbientPanelOpen(false);
+    setMobilePlayerOpen(false);
+    setMobileAmbientOpen(false);
+    setNotifCloseKey((k) => k + 1);
+  }, [messagesOpen]);
 
   useEffect(() => {
     if (
@@ -327,9 +341,29 @@ export function TopNavAndMiniPlayer() {
             })}
           </nav>
 
-          {/* Zone 3: Single primary action cluster (Notification Bell + Account Menu or Sign In) */}
+          {/* Zone 3: Single primary action cluster (Messages + Notification Bell + Account Menu or Sign In) */}
           <div ref={accountMenuRef} className="relative flex items-center gap-2 shrink-0">
-            {user && <NotificationBell />}
+            {user && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setNotifCloseKey((k) => k + 1);
+                  openMessages();
+                }}
+                aria-label={`Tin nhắn${unreadMessageCount > 0 ? ` (${unreadMessageCount} chưa đọc)` : ''}`}
+                title="Tin nhắn trực tiếp"
+                className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
+              >
+                <MessageSquare className="w-[18px] h-[18px] text-[#52605A] dark:text-[#9EB0A8]" />
+                {unreadMessageCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A] text-white dark:text-[#111615] text-[10px] font-mono-nums font-semibold flex items-center justify-center shadow-xs">
+                    {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {user && <NotificationBell externalCloseKey={notifCloseKey} />}
             {user ? (
               <>
                 <button
@@ -369,6 +403,24 @@ export function TopNavAndMiniPlayer() {
                       >
                         <UserIcon className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
                         <span>Trang cá nhân của tôi</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          openMessages();
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center justify-between gap-2.5 transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <MessageSquare className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
+                          <span>Tin nhắn trực tiếp</span>
+                        </span>
+                        {unreadMessageCount > 0 && (
+                          <span className="font-mono-nums text-[11px] font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
+                            {unreadMessageCount}
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -545,6 +597,29 @@ export function TopNavAndMiniPlayer() {
               <span className="absolute top-2.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" />
             )}
           </button>
+          {user && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePlayerOpen(false);
+                setMobileAmbientOpen(false);
+                setPlaylistOpen(false);
+                setAmbientPanelOpen(false);
+                setNotifCloseKey((k) => k + 1);
+                openMessages();
+              }}
+              className="relative min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] active:scale-95 transition-transform"
+              aria-label={`Tin nhắn${unreadMessageCount > 0 ? ` (${unreadMessageCount} chưa đọc)` : ''}`}
+              title="Tin nhắn"
+            >
+              <MessageSquare className="w-[18px] h-[18px]" />
+              {unreadMessageCount > 0 && (
+                <span className="absolute top-1.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A] text-white dark:text-[#111615] text-[9px] font-mono-nums font-semibold flex items-center justify-center">
+                  {unreadMessageCount > 9 ? '9+' : unreadMessageCount}
+                </span>
+              )}
+            </button>
+          )}
           {user && (
             <NotificationBell
               compact

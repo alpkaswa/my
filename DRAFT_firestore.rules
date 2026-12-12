@@ -422,6 +422,76 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+          'id', 'participantIds', 'participantA', 'participantB',
+          'participantAName', 'participantAAvatarId',
+          'participantBName', 'participantBAvatarId',
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'unreadA', 'unreadB', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'participantIds', 'participantA', 'participantB',
+          'participantAName', 'participantAAvatarId',
+          'participantBName', 'participantBAvatarId',
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'unreadA', 'unreadB', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.participantIds is list && data.participantIds.size() == 2 &&
+        isValidId(data.participantIds[0]) &&
+        isValidId(data.participantIds[1]) &&
+        isValidId(data.participantA) &&
+        isValidId(data.participantB) &&
+        data.participantA < data.participantB &&
+        data.participantIds[0] == data.participantA &&
+        data.participantIds[1] == data.participantB &&
+        data.id == data.participantA + '__' + data.participantB &&
+        data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 60 &&
+        (data.participantAAvatarId == null || isValidId(data.participantAAvatarId)) &&
+        data.participantBName is string && data.participantBName.size() >= 1 && data.participantBName.size() <= 60 &&
+        (data.participantBAvatarId == null || isValidId(data.participantBAvatarId)) &&
+        data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
+        (data.lastMessageSenderId == null || isValidId(data.lastMessageSenderId)) &&
+        data.lastMessageAt is timestamp &&
+        data.unreadA is int && data.unreadA >= 0 &&
+        data.unreadB is int && data.unreadB >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll([
+          'id', 'conversationId', 'senderId', 'recipientId',
+          'text', 'replyToId', 'replyToPreview', 'isRecalled',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'senderId', 'recipientId',
+          'text', 'replyToId', 'replyToPreview', 'isRecalled',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.conversationId) &&
+        isValidId(data.senderId) &&
+        isValidId(data.recipientId) &&
+        data.senderId != data.recipientId &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        (data.replyToId == null || isValidId(data.replyToId)) &&
+        (data.replyToPreview == null || (data.replyToPreview is string && data.replyToPreview.size() <= 160)) &&
+        data.isRecalled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPresence(data) {
+      return data.keys().hasAll(['uid', 'isOnline', 'lastSeenAt']) &&
+        data.keys().hasOnly(['uid', 'isOnline', 'lastSeenAt']) &&
+        isValidId(data.uid) &&
+        data.isOnline is bool &&
+        data.lastSeenAt is timestamp;
+    }
+
     // ==================== CONNECTION HEALTHCHECK ====================
     match /test/{docId} {
       allow get: if docId == 'connection';
@@ -1037,6 +1107,130 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    // ==================== REAL-TIME DIRECT MESSAGING ====================
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && (
+        (resource == null &&
+          conversationId.split('__').size() == 2 &&
+          request.auth.uid in conversationId.split('__')) ||
+        (resource != null && request.auth.uid in existing().participantIds)
+      );
+      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+      allow create: if isValidId(conversationId) &&
+        isVerifiedActiveMember() &&
+        isValidConversation(incoming()) &&
+        incoming().id == conversationId &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().lastMessageSenderId == request.auth.uid &&
+        incoming().lastMessageText.size() >= 1 &&
+        incoming().lastMessageAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (request.auth.uid == incoming().participantA && incoming().unreadA == 0 && incoming().unreadB == 1) ||
+          (request.auth.uid == incoming().participantB && incoming().unreadB == 0 && incoming().unreadA == 1)
+        ) &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().participantA)) &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().participantB));
+      allow update: if isValidId(conversationId) &&
+        isVerifiedActiveMember() &&
+        isValidConversation(incoming()) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().id == existing().id &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().participantA == existing().participantA &&
+        incoming().participantB == existing().participantB &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Participant sends a new message in the conversation
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+              'unreadA', 'unreadB', 'participantAName', 'participantAAvatarId',
+              'participantBName', 'participantBAvatarId', 'updatedAt'
+            ]) &&
+            incoming().lastMessageSenderId == request.auth.uid &&
+            incoming().lastMessageText.size() >= 1 &&
+            incoming().lastMessageAt == request.time && (
+              (request.auth.uid == existing().participantA &&
+                incoming().unreadA == 0 &&
+                incoming().unreadB == existing().unreadB + 1) ||
+              (request.auth.uid == existing().participantB &&
+                incoming().unreadB == 0 &&
+                incoming().unreadA == existing().unreadA + 1)
+            )) ||
+          // Action 2a: Participant A marks conversation read
+          (request.auth.uid == existing().participantA &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['unreadA', 'updatedAt']) &&
+            incoming().unreadA == 0) ||
+          // Action 2b: Participant B marks conversation read
+          (request.auth.uid == existing().participantB &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['unreadB', 'updatedAt']) &&
+            incoming().unreadB == 0) ||
+          // Action 3: Sender recalls latest message preview
+          (existing().lastMessageSenderId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'updatedAt']) &&
+            incoming().lastMessageText == 'Tin nhắn đã được thu hồi')
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) &&
+          isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow list: if isValidId(conversationId) &&
+          isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow create: if isValidId(conversationId) && isValidId(messageId) &&
+          isVerifiedActiveMember() &&
+          isValidDirectMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().conversationId == conversationId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().isRecalled == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.updatedAt == request.time &&
+          getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.lastMessageSenderId == request.auth.uid &&
+          incoming().recipientId in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow update: if isValidId(conversationId) && isValidId(messageId) &&
+          isVerifiedActiveMember() &&
+          isValidDirectMessage(incoming()) &&
+          existing().senderId == request.auth.uid &&
+          existing().isRecalled == false &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().senderId == existing().senderId &&
+          incoming().recipientId == existing().recipientId &&
+          incoming().replyToId == existing().replyToId &&
+          incoming().replyToPreview == existing().replyToPreview &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().isRecalled == true &&
+          incoming().text == 'Tin nhắn đã được thu hồi' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isRecalled', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ==================== REAL-TIME USER PRESENCE ====================
+    match /userPresence/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isVerifiedActiveMember() &&
+        isOwner(userId) &&
+        isValidUserPresence(incoming()) &&
+        incoming().uid == userId &&
+        incoming().lastSeenAt == request.time;
+      allow update: if isValidId(userId) &&
+        isVerifiedActiveMember() &&
+        isOwner(userId) &&
+        isValidUserPresence(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().lastSeenAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastSeenAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || (isAdmin() && userId != request.auth.uid));
     }
   }
 }

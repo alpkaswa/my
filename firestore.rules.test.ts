@@ -132,10 +132,39 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     enforcingGate: "existing().status == 'open' && incoming().status in ['resolved', 'dismissed']",
   },
+  {
+    id: 13,
+    name: 'Third-Party Snooping on Direct Conversation Messages',
+    targetPath: '/conversations/userA__userB/messages/msg1',
+    operation: 'list',
+    actor: { uid: 'admin1', email: 'dtc245160052@ictu.edu.vn', emailVerified: true, role: 'admin' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds',
+  },
+  {
+    id: 14,
+    name: 'Forged Sender ID or Unsynced Direct Message Creation',
+    targetPath: '/conversations/userA__userB/messages/msg2',
+    operation: 'create',
+    actor: { uid: 'userA', email: 'a@example.com', emailVerified: true, role: 'member' },
+    payload: { conversationId: 'userA__userB', senderId: 'userB', recipientId: 'userA', text: 'Spoofed' },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'incoming().senderId == request.auth.uid && getAfter(/conversations/$(conversationId)).data.updatedAt == request.time',
+  },
+  {
+    id: 15,
+    name: 'Spoofed Presence Update for Another User',
+    targetPath: '/userPresence/victimUid',
+    operation: 'update',
+    actor: { uid: 'userA', email: 'a@example.com', emailVerified: true, role: 'member' },
+    payload: { uid: 'victimUid', isOnline: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcingGate: 'isOwner(userId) && incoming().lastSeenAt == request.time',
+  },
 ];
 
 export function verifyDirtyDozenSpecs(cases: DirtyDozenCase[] = DIRTY_DOZEN_CASES): boolean {
-  if (cases.length !== 12) return false;
+  if (cases.length < 12) return false;
   return cases.every(
     (c) => c.expectedOutcome === 'PERMISSION_DENIED' && Boolean(c.enforcingGate) && Boolean(c.targetPath)
   );

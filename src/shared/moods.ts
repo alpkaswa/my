@@ -174,6 +174,52 @@ export interface PublicProfileData {
   posts: CommunityPost[];
 }
 
+export interface PublicMemberSummary {
+  id: string;
+  displayName: string;
+  avatarId: string | null;
+  bio: string;
+  role: UserRole;
+  joinedAt: string;
+}
+
+export interface DirectConversation {
+  id: string;
+  participantIds: [string, string];
+  participantA: string;
+  participantB: string;
+  participantAName: string;
+  participantAAvatarId: string | null;
+  participantBName: string;
+  participantBAvatarId: string | null;
+  lastMessageText: string;
+  lastMessageSenderId: string | null;
+  lastMessageAt: string;
+  unreadA: number;
+  unreadB: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  recipientId: string;
+  text: string;
+  replyToId: string | null;
+  replyToPreview: string | null;
+  isRecalled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserPresence {
+  uid: string;
+  isOnline: boolean;
+  lastSeenAt: string;
+}
+
 export interface DiaryDraft {
   editingEntryId: string | null;
   title: string;

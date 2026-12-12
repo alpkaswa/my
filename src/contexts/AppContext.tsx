@@ -12,14 +12,18 @@ import {
   fetchPublicMusicOnce,
   fetchSiteSettingsOnce,
   fetchUserNotificationsOnce,
+  getConversationId,
   markAllNotificationsReadDocs,
   markNotificationReadDoc,
+  PRESENCE_HEARTBEAT_MS,
+  setUserPresence,
   subscribeAdminDiarySignal,
   subscribeMyDiarySignal,
   subscribePublicAmbientTracks,
   subscribePublicFeedSignal,
   subscribePublicMusicTracks,
   subscribeSiteSettings,
+  subscribeUserConversations,
   subscribeUserNotifications,
   syncAuthenticatedUser,
   updateMyProfile,
@@ -32,6 +36,7 @@ import {
   FONT_OPTIONS,
   THEME_PRESETS,
   type AppNotification,
+  type DirectConversation,
   type FontOptionId,
   type MoodId,
   type NotificationPreferences,
@@ -78,6 +83,12 @@ export interface DiaryPrefillPayload {
   content?: string;
   moods?: MoodId[];
   tags?: string[];
+}
+
+export interface ChatRecipientTarget {
+  id: string;
+  displayName: string;
+  avatarId: string | null;
 }
 
 interface AppContextValue {
@@ -161,6 +172,13 @@ interface AppContextValue {
   pendingPostTarget: { postId: string; commentId?: string | null } | null;
   openCommunityPost: (postId: string, commentId?: string | null) => void;
   clearPendingPostTarget: () => void;
+  conversations: DirectConversation[];
+  unreadMessageCount: number;
+  messagesOpen: boolean;
+  activeChatTarget: ChatRecipientTarget | null;
+  openMessages: (target?: ChatRecipientTarget | null) => void;
+  selectChatTarget: (target: ChatRecipientTarget | null) => void;
+  closeMessages: () => void;
   communityVersion: number;
   bumpCommunityVersion: () => void;
   musicVersion: number;
@@ -312,6 +330,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [notifications]
   );
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+
+  const [conversations, setConversations] = useState<DirectConversation[]>([]);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [activeChatTarget, setActiveChatTarget] = useState<ChatRecipientTarget | null>(null);
+  const unreadMessageCount = useMemo(() => {
+    if (!user?.id) return 0;
+    return conversations.reduce(
+      (sum, c) => sum + (c.participantA === user.id ? c.unreadA : c.unreadB),
+      0
+    );
+  }, [conversations, user?.id]);
+
   const [pendingPostTarget, setPendingPostTarget] = useState<{
     postId: string;
     commentId?: string | null;
@@ -325,6 +355,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prefillPrompt?: DiaryPrefillPayload | null;
     };
   } | null>(null);
+  const pendingChatRef = useRef<{ target: ChatRecipientTarget | null } | null>(null);
+  const messagesOpenRef = useRef(false);
+  const activeChatTargetRef = useRef<ChatRecipientTarget | null>(null);
+  useEffect(() => {
+    messagesOpenRef.current = messagesOpen;
+  }, [messagesOpen]);
+  useEffect(() => {
+    activeChatTargetRef.current = activeChatTarget;
+  }, [activeChatTarget]);
+
   const soundEnabledRef = useRef(DEFAULT_NOTIFICATION_PREFS.soundEnabled);
   const notifPrefsRef = useRef<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
   useEffect(() => {
@@ -615,6 +655,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!fbUser) {
         setUser(null);
         setNotifications([]);
+        setConversations([]);
+        setMessagesOpen(false);
+        setActiveChatTarget(null);
         setReadingPrefs(getStoredGuestReadingPrefs());
         setAuthLoading(false);
         return;
@@ -870,6 +913,122 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authLoading, showToast, user?.id]);
 
+  // Real-time Firestore listener for direct message conversations
+  const seenConvTimestampsRef = useRef<Map<string, string>>(new Map());
+  const convInitRef = useRef(false);
+  useEffect(() => {
+    if (authLoading || !user?.id) {
+      seenConvTimestampsRef.current.clear();
+      convInitRef.current = false;
+      setConversations([]);
+      return;
+    }
+
+    const unsub = subscribeUserConversations(
+      user.id,
+      (list) => {
+        setConversations(list);
+        if (!convInitRef.current) {
+          convInitRef.current = true;
+          const nextMap = new Map<string, string>();
+          list.forEach((c) => nextMap.set(c.id, `${c.lastMessageAt}|${c.lastMessageSenderId || ''}`));
+          seenConvTimestampsRef.current = nextMap;
+          return;
+        }
+
+        const prevMap = seenConvTimestampsRef.current;
+        let newestIncoming: DirectConversation | null = null;
+        for (const c of list) {
+          const sig = `${c.lastMessageAt}|${c.lastMessageSenderId || ''}`;
+          const prevSig = prevMap.get(c.id);
+          const myUnread = c.participantA === user.id ? c.unreadA : c.unreadB;
+          if (
+            sig !== prevSig &&
+            c.lastMessageSenderId &&
+            c.lastMessageSenderId !== user.id &&
+            myUnread > 0
+          ) {
+            const activeConvId =
+              messagesOpenRef.current && activeChatTargetRef.current?.id
+                ? getConversationId(user.id, activeChatTargetRef.current.id)
+                : null;
+            if (activeConvId !== c.id && !newestIncoming) {
+              newestIncoming = c;
+            }
+          }
+        }
+        const nextMap = new Map<string, string>();
+        list.forEach((c) => nextMap.set(c.id, `${c.lastMessageAt}|${c.lastMessageSenderId || ''}`));
+        seenConvTimestampsRef.current = nextMap;
+
+        if (newestIncoming && notifPrefsRef.current.inAppEnabled) {
+          const senderName =
+            newestIncoming.participantA === user.id
+              ? newestIncoming.participantBName
+              : newestIncoming.participantAName;
+          if (soundEnabledRef.current) {
+            playGentleNotificationChime();
+          }
+          showToast(`Tin nhắn mới từ ${senderName}: ${newestIncoming.lastMessageText}`, 'info');
+        }
+      },
+      () => {
+        // Handled cleanly inside service
+      }
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [authLoading, showToast, user?.id]);
+
+  // Real-time online/offline presence heartbeat for the authenticated user
+  useEffect(() => {
+    if (authLoading || !user?.id) return;
+    const uid = user.id;
+
+    const syncPresenceNow = () => {
+      const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+      const netOnline = typeof navigator === 'undefined' || navigator.onLine;
+      void setUserPresence(uid, visible && netOnline);
+    };
+
+    syncPresenceNow();
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void setUserPresence(uid, true);
+      }
+    }, PRESENCE_HEARTBEAT_MS);
+
+    const handleVisibility = () => syncPresenceNow();
+    const handleOnlineEvt = () => syncPresenceNow();
+    const handleOfflineEvt = () => {
+      void setUserPresence(uid, false);
+    };
+    const handlePageHide = () => {
+      void setUserPresence(uid, false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnlineEvt);
+    window.addEventListener('offline', handleOfflineEvt);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnlineEvt);
+      window.removeEventListener('offline', handleOfflineEvt);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [authLoading, user?.id]);
+
   const navigate = useCallback(
     (
       page: PageId,
@@ -920,6 +1079,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const openAuthModal = useCallback((reason?: string, mode: 'login' | 'register' = 'login') => {
     pendingNavRef.current = null;
+    pendingChatRef.current = null;
     setAuthModalReason(reason || null);
     setAuthModalInitialMode(mode);
     setAuthModalOpen(true);
@@ -927,8 +1087,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closeAuthModal = useCallback(() => {
     pendingNavRef.current = null;
+    pendingChatRef.current = null;
     setAuthModalOpen(false);
     setAuthModalReason(null);
+  }, []);
+
+  const openMessages = useCallback(
+    (target?: ChatRecipientTarget | null) => {
+      if (!user) {
+        pendingNavRef.current = null;
+        pendingChatRef.current = { target: target ?? null };
+        setAuthModalReason('Đăng nhập bằng Google để nhắn tin trò chuyện với mọi người.');
+        setAuthModalOpen(true);
+        return;
+      }
+      setReadingPanelOpen(false);
+      if (target) {
+        if (target.id === user.id) {
+          setActiveChatTarget(null);
+          setMessagesOpen(true);
+          return;
+        }
+        setActiveChatTarget(target);
+      } else {
+        setActiveChatTarget(null);
+      }
+      setMessagesOpen(true);
+    },
+    [user]
+  );
+
+  const selectChatTarget = useCallback((target: ChatRecipientTarget | null) => {
+    setActiveChatTarget(target);
+  }, []);
+
+  const closeMessages = useCallback(() => {
+    setMessagesOpen(false);
+    setActiveChatTarget(null);
   }, []);
 
   const openAvatarModal = useCallback(() => {
@@ -980,6 +1175,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const pendingChat = pendingChatRef.current;
+      pendingChatRef.current = null;
+      if (pendingChat) {
+        if (pendingChat.target && pendingChat.target.id !== profile.id) {
+          setActiveChatTarget(pendingChat.target);
+        } else {
+          setActiveChatTarget(null);
+        }
+        setMessagesOpen(true);
+      }
+
       showToast(`Chào mừng ${profile.displayName} đã trở về.`, 'success');
     } catch (err) {
       throw new Error(getFriendlyFirebaseErrorMessage(err, 'Không thể đăng nhập bằng Google.'));
@@ -987,14 +1193,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const logout = useCallback(async () => {
+    const currentUid = auth.currentUser?.uid || user?.id;
+    if (currentUid) {
+      await setUserPresence(currentUid, false).catch(() => {});
+    }
     try {
       await signOut(auth);
     } catch {
       // ignore
     }
     pendingNavRef.current = null;
+    pendingChatRef.current = null;
     setUser(null);
     setNotifications([]);
+    setConversations([]);
+    setMessagesOpen(false);
+    setActiveChatTarget(null);
     setEditEntryId(null);
     setReadingPrefs(getStoredGuestReadingPrefs());
     setCurrentPage((prev) =>
@@ -1003,7 +1217,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCommunityVersion((v) => v + 1);
     setProfileVersion((v) => v + 1);
     showToast('Bạn đã đăng xuất an toàn.', 'info');
-  }, [showToast]);
+  }, [showToast, user?.id]);
 
   const markNotificationRead = useCallback(
     async (id: string) => {
@@ -1506,6 +1720,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pendingPostTarget,
       openCommunityPost,
       clearPendingPostTarget,
+      conversations,
+      unreadMessageCount,
+      messagesOpen,
+      activeChatTarget,
+      openMessages,
+      selectChatTarget,
+      closeMessages,
       communityVersion,
       bumpCommunityVersion,
       musicVersion,
@@ -1516,6 +1737,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       confirmAction: setConfirmState,
     }),
     [
+      activeChatTarget,
       activeTheme,
       ambientHasPaused,
       ambientIsPlaying,
@@ -1533,7 +1755,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       clearPendingPostTarget,
       closeAuthModal,
       closeAvatarModal,
+      closeMessages,
       communityVersion,
+      conversations,
       currentAmbientTrack,
       currentPage,
       currentTrack,
@@ -1549,6 +1773,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logout,
       markAllNotificationsRead,
       markNotificationRead,
+      messagesOpen,
       musicVersion,
       navigate,
       nextTrack,
@@ -1557,6 +1782,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openAuthModal,
       openAvatarModal,
       openCommunityPost,
+      openMessages,
       pendingPostTarget,
       playAmbientTrack,
       playTrack,
@@ -1573,6 +1799,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refreshSiteMusic,
       repeatMode,
       seekTo,
+      selectChatTarget,
       setAmbientVolume,
       setVolume,
       showToast,
@@ -1584,6 +1811,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       togglePlay,
       toggleShuffle,
       toggleTheme,
+      unreadMessageCount,
       unreadNotificationCount,
       updateNotificationPrefs,
       updateReadingPrefs,

@@ -18,6 +18,9 @@
 | `/notifications/{notificationId}` | Recipient only | Active member (`actorId == uid && recipientId != uid`) | Recipient (`isRead` only) | Recipient only |
 | `/reports/{reportId}` | Reporter OR Admin | Active member (`reporterId == uid && status == 'open'`) | Admin (`status`, `resolvedBy`, `updatedAt` from `'open'`) | Admin only |
 | `/adminLogs/{logId}` | Admin only | Admin only (`adminId == uid`) | Denied (immutable) | Denied (immutable) |
+| `/conversations/{conversationId}` | Participants only (`uid in participantIds` or deterministic pair on non-existent doc) | Active participant (`senderId == uid`, canonical sorted pair ID `participantA__participantB`, unread count = 1 for recipient) | Active participant (atomic send message or zero own unread counter or recall latest preview) | Denied |
+| `/conversations/{conversationId}/messages/{messageId}` | Parent conversation participants only | Active participant (`senderId == uid`, atomically synced with parent `conversations` doc via `getAfter`) | Sender only (`isRecalled: true`, `text: 'Tin nhắn đã được thu hồi'`) | Denied |
+| `/userPresence/{userId}` | Signed-in user `get` only (`allow list: if false`) | Verified active owner (`uid == userId`, `lastSeenAt == request.time`) | Verified active owner (`isOnline`, `lastSeenAt == request.time` only) | Owner OR Admin (other UID) |
 
 ## 2. Core Data Invariants
 
@@ -42,3 +45,6 @@
 10. **Non-Admin Music / Site Branding Overwrite (`/siteMusicTracks/t1`, `/siteSettings/appearance`)**: Standard member attempts write -> Rejected (`isAdmin()` fails).
 11. **Path ID Poisoning (`/diaryEntries/invalid$id...`)**: Document ID containing illegal characters or `> 128` bytes -> Rejected (`isValidId()` fails).
 12. **Terminal Report Re-Opening (`/reports/r1`)**: Updating an already `resolved` report back to `open` -> Rejected (`existing().status == 'open'` terminal gate fails).
+13. **Cross-User Conversation Snooping (`/conversations/userA__userB/messages/m1`)**: Third user (including Admin) attempts `get` or `list` -> Rejected (`request.auth.uid in parent.participantIds` fails).
+14. **Forged Direct Message Sender (`/conversations/userA__userB/messages/m2`)**: `userA` attempts creating message with `senderId: "userB"` or without updating parent conversation timestamp -> Rejected (`incoming().senderId == request.auth.uid` and `getAfter(...)` atomicity checks fail).
+15. **Spoofed Presence Update (`/userPresence/victimUid`)**: `userA` attempts creating/updating `userPresence` for `victimUid` or forging `lastSeenAt` -> Rejected (`isOwner(userId)` and `incoming().lastSeenAt == request.time` checks fail).

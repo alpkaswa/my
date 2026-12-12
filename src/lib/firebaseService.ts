@@ -44,6 +44,8 @@ import {
   type CommunityPost,
   type DiaryDraft,
   type DiaryEntry,
+  type DirectConversation,
+  type DirectMessage,
   type MediaAttachment,
   type MoodId,
   type NotificationPreferences,
@@ -51,6 +53,7 @@ import {
   type PostComment,
   type PostVisibility,
   type PublicAuthorSummary,
+  type PublicMemberSummary,
   type PublicProfileData,
   type ReadingPreferences,
   type SiteAmbientTrack,
@@ -58,6 +61,7 @@ import {
   type SiteBrandingConfig,
   type SiteMusicTrack,
   type SitePlaylist,
+  type UserPresence,
   type UserProfile,
   type UserRole,
   type UserStatus,
@@ -1739,6 +1743,436 @@ export async function toggleFollowUser(
     isFollowing: nextFollowing,
     followersCount: countSnap.data().count,
   };
+}
+
+export async function fetchPublicProfilesDirectory(
+  excludeUserId?: string | null,
+  maxCount = 40
+): Promise<PublicMemberSummary[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'publicProfiles'),
+        where('status', '==', 'active'),
+        limit(maxCount)
+      )
+    );
+    return snap.docs
+      .filter((d) => !excludeUserId || d.id !== excludeUserId)
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'Thành viên',
+          avatarId: typeof data.avatarId === 'string' ? data.avatarId : null,
+          bio: typeof data.bio === 'string' ? data.bio : '',
+          role: data.role === 'admin' ? 'admin' : 'member',
+          joinedAt: toIsoString(data.createdAt),
+        } satisfies PublicMemberSummary;
+      })
+      .sort((a, b) => b.joinedAt.localeCompare(a.joinedAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'publicProfiles');
+  }
+}
+
+export async function fetchProfileConnections(
+  targetUserId: string,
+  kind: 'followers' | 'following'
+): Promise<PublicMemberSummary[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'publicProfiles', targetUserId, kind), limit(100))
+    );
+    const peerIds = Array.from(
+      new Set(
+        snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            if (kind === 'followers') {
+              return typeof data.followerId === 'string' ? data.followerId : d.id;
+            }
+            return typeof data.targetUserId === 'string' ? data.targetUserId : d.id;
+          })
+          .filter((id) => Boolean(id))
+      )
+    );
+    if (peerIds.length === 0) return [];
+
+    const profileSnaps = await Promise.all(
+      peerIds.map((uid) => getDoc(doc(db, 'publicProfiles', uid)).catch(() => null))
+    );
+
+    return profileSnaps
+      .filter((s): s is NonNullable<typeof s> => Boolean(s && s.exists()))
+      .map((s) => {
+        const data = s.data() as Record<string, unknown>;
+        return {
+          id: s.id,
+          displayName: typeof data.displayName === 'string' ? data.displayName : 'Thành viên',
+          avatarId: typeof data.avatarId === 'string' ? data.avatarId : null,
+          bio: typeof data.bio === 'string' ? data.bio : '',
+          role: data.role === 'admin' ? 'admin' : 'member',
+          joinedAt: toIsoString(data.createdAt),
+        } satisfies PublicMemberSummary;
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'vi'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `publicProfiles/${targetUserId}/${kind}`);
+  }
+}
+
+// ==================== REAL-TIME DIRECT MESSAGING ====================
+
+export function getConversationId(uid1: string, uid2: string): string {
+  return uid1 < uid2 ? `${uid1}__${uid2}` : `${uid2}__${uid1}`;
+}
+
+function mapConversationDoc(id: string, data: Record<string, unknown>): DirectConversation {
+  const pA = typeof data.participantA === 'string' ? data.participantA : '';
+  const pB = typeof data.participantB === 'string' ? data.participantB : '';
+  return {
+    id,
+    participantIds: [pA, pB],
+    participantA: pA,
+    participantB: pB,
+    participantAName:
+      typeof data.participantAName === 'string' ? data.participantAName : 'Thành viên',
+    participantAAvatarId:
+      typeof data.participantAAvatarId === 'string' ? data.participantAAvatarId : null,
+    participantBName:
+      typeof data.participantBName === 'string' ? data.participantBName : 'Thành viên',
+    participantBAvatarId:
+      typeof data.participantBAvatarId === 'string' ? data.participantBAvatarId : null,
+    lastMessageText: typeof data.lastMessageText === 'string' ? data.lastMessageText : '',
+    lastMessageSenderId:
+      typeof data.lastMessageSenderId === 'string' ? data.lastMessageSenderId : null,
+    lastMessageAt: toIsoString(data.lastMessageAt),
+    unreadA: typeof data.unreadA === 'number' ? data.unreadA : 0,
+    unreadB: typeof data.unreadB === 'number' ? data.unreadB : 0,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapDirectMessageDoc(id: string, data: Record<string, unknown>): DirectMessage {
+  return {
+    id,
+    conversationId: typeof data.conversationId === 'string' ? data.conversationId : '',
+    senderId: typeof data.senderId === 'string' ? data.senderId : '',
+    recipientId: typeof data.recipientId === 'string' ? data.recipientId : '',
+    text: typeof data.text === 'string' ? data.text : '',
+    replyToId: typeof data.replyToId === 'string' ? data.replyToId : null,
+    replyToPreview: typeof data.replyToPreview === 'string' ? data.replyToPreview : null,
+    isRecalled: Boolean(data.isRecalled),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+export function subscribeUserConversations(
+  uid: string,
+  onData: (conversations: DirectConversation[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'conversations'),
+    where('participantIds', 'array-contains', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapConversationDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'conversations');
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeConversationDoc(
+  conversationId: string,
+  onData: (conversation: DirectConversation | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'conversations', conversationId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapConversationDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, `conversations/${conversationId}`);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeConversationMessages(
+  conversationId: string,
+  onData: (messages: DirectMessage[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'conversations', conversationId, 'messages'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapDirectMessageDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          const cmp = a.createdAt.localeCompare(b.createdAt);
+          return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
+        });
+      onData(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, `conversations/${conversationId}/messages`);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export async function sendDirectMessage(params: {
+  sender: UserProfile;
+  recipient: { id: string; displayName: string; avatarId: string | null };
+  text: string;
+  replyTo?: { id: string; text: string } | null;
+}): Promise<string> {
+  const { sender, recipient, text, replyTo } = params;
+  if (!sender?.id) {
+    throw new Error('Bạn cần đăng nhập để gửi tin nhắn.');
+  }
+  if (!recipient?.id || sender.id === recipient.id) {
+    throw new Error('Bạn không thể tự nhắn tin cho chính mình.');
+  }
+  const cleanText = text.trim().slice(0, 2000);
+  if (!cleanText) {
+    throw new Error('Vui lòng nhập nội dung tin nhắn.');
+  }
+
+  const senderIsA = sender.id < recipient.id;
+  const participantA = senderIsA ? sender.id : recipient.id;
+  const participantB = senderIsA ? recipient.id : sender.id;
+  const convId = `${participantA}__${participantB}`;
+  const msgId = generateFirestoreId();
+
+  const participantAName = sanitizeDisplayName(
+    senderIsA ? sender.displayName : recipient.displayName
+  );
+  const participantAAvatarId = senderIsA ? sender.avatarId : recipient.avatarId;
+  const participantBName = sanitizeDisplayName(
+    senderIsA ? recipient.displayName : sender.displayName
+  );
+  const participantBAvatarId = senderIsA ? recipient.avatarId : sender.avatarId;
+
+  const preview = cleanText.replace(/\s+/g, ' ').trim().slice(0, 300) || cleanText.slice(0, 300);
+  const replyToPreview = replyTo?.text
+    ? replyTo.text.replace(/\s+/g, ' ').trim().slice(0, 160)
+    : null;
+
+  const convRef = doc(db, 'conversations', convId);
+  const msgRef = doc(db, 'conversations', convId, 'messages', msgId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const convSnap = await tx.get(convRef);
+      if (!convSnap.exists()) {
+        tx.set(convRef, {
+          id: convId,
+          participantIds: [participantA, participantB],
+          participantA,
+          participantB,
+          participantAName,
+          participantAAvatarId: participantAAvatarId ?? null,
+          participantBName,
+          participantBAvatarId: participantBAvatarId ?? null,
+          lastMessageText: preview,
+          lastMessageSenderId: sender.id,
+          lastMessageAt: serverTimestamp(),
+          unreadA: senderIsA ? 0 : 1,
+          unreadB: senderIsA ? 1 : 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const existing = convSnap.data() as Record<string, unknown>;
+        const prevUnreadA = typeof existing.unreadA === 'number' ? existing.unreadA : 0;
+        const prevUnreadB = typeof existing.unreadB === 'number' ? existing.unreadB : 0;
+        tx.update(convRef, {
+          participantAName,
+          participantAAvatarId: participantAAvatarId ?? null,
+          participantBName,
+          participantBAvatarId: participantBAvatarId ?? null,
+          lastMessageText: preview,
+          lastMessageSenderId: sender.id,
+          lastMessageAt: serverTimestamp(),
+          unreadA: senderIsA ? 0 : prevUnreadA + 1,
+          unreadB: senderIsA ? prevUnreadB + 1 : 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.set(msgRef, {
+        id: msgId,
+        conversationId: convId,
+        senderId: sender.id,
+        recipientId: recipient.id,
+        text: cleanText,
+        replyToId: replyTo?.id ?? null,
+        replyToPreview,
+        isRecalled: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return convId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}/messages/${msgId}`);
+  }
+}
+
+export async function markConversationRead(
+  conversationId: string,
+  myUid: string
+): Promise<void> {
+  const convRef = doc(db, 'conversations', conversationId);
+  try {
+    const snap = await getDoc(convRef);
+    if (!snap.exists()) return;
+    const data = snap.data() as Record<string, unknown>;
+    if (data.participantA === myUid && Number(data.unreadA || 0) > 0) {
+      await updateDoc(convRef, { unreadA: 0, updatedAt: serverTimestamp() });
+    } else if (data.participantB === myUid && Number(data.unreadB || 0) > 0) {
+      await updateDoc(convRef, { unreadB: 0, updatedAt: serverTimestamp() });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `conversations/${conversationId}`);
+  }
+}
+
+export async function recallDirectMessage(params: {
+  conversationId: string;
+  messageId: string;
+  myUid: string;
+  isLatestMessage: boolean;
+}): Promise<void> {
+  const { conversationId, messageId, myUid, isLatestMessage } = params;
+  const convRef = doc(db, 'conversations', conversationId);
+  const msgRef = doc(db, 'conversations', conversationId, 'messages', messageId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const [convSnap, msgSnap] = await Promise.all([tx.get(convRef), tx.get(msgRef)]);
+      if (!msgSnap.exists()) {
+        throw new Error('Không tìm thấy tin nhắn cần thu hồi.');
+      }
+      const msgData = msgSnap.data() as Record<string, unknown>;
+      if (msgData.senderId !== myUid) {
+        throw new Error('Bạn chỉ có thể thu hồi tin nhắn do chính mình gửi.');
+      }
+      if (msgData.isRecalled === true) return;
+
+      tx.update(msgRef, {
+        text: 'Tin nhắn đã được thu hồi',
+        isRecalled: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (
+        isLatestMessage &&
+        convSnap.exists() &&
+        convSnap.data()?.lastMessageSenderId === myUid
+      ) {
+        tx.update(convRef, {
+          lastMessageText: 'Tin nhắn đã được thu hồi',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `conversations/${conversationId}/messages/${messageId}`
+    );
+  }
+}
+
+// ==================== REAL-TIME USER PRESENCE ====================
+
+export const PRESENCE_HEARTBEAT_MS = 45_000;
+export const PRESENCE_ONLINE_WINDOW_MS = 95_000;
+
+export function isUserPresenceOnline(
+  presence: UserPresence | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!presence || !presence.isOnline) return false;
+  const ts = Date.parse(presence.lastSeenAt);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= PRESENCE_ONLINE_WINDOW_MS;
+}
+
+export async function setUserPresence(uid: string, isOnline: boolean): Promise<void> {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
+  try {
+    await setDoc(doc(db, 'userPresence', uid), {
+      uid,
+      isOnline,
+      lastSeenAt: serverTimestamp(),
+    });
+  } catch {
+    // Presence updates run in background/unload and may race with offline/signOut state
+  }
+}
+
+export function subscribeUserPresence(
+  targetUserId: string,
+  onData: (presence: UserPresence | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!targetUserId) {
+    onData(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'userPresence', targetUserId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        uid: typeof data.uid === 'string' ? data.uid : targetUserId,
+        isOnline: Boolean(data.isOnline),
+        lastSeenAt: toIsoString(data.lastSeenAt),
+      });
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, `userPresence/${targetUserId}`);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
 }
 
 // ==================== PERSONAL DIARY & DRAFTS ====================

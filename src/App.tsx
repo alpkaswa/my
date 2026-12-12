@@ -5,6 +5,7 @@ import { applyRouteSeoMeta } from './lib/seo';
 import { AuthGateModal } from './components/AuthGate';
 import { AvatarCropModal } from './components/AvatarCropModal';
 import { ReadingSettingsPanel } from './components/ReadingSettingsPanel';
+import { DirectMessagesModal } from './components/DirectMessagesModal';
 import { TopNavAndMiniPlayer } from './components/TopNavAndMiniPlayer';
 import { PageBackgroundLayer } from './components/PageBackgroundLayer';
 import { HomePage } from './pages/HomePage';
@@ -73,6 +74,7 @@ function SanctuaryShell() {
         <AuthGateModal />
         <AvatarCropModal />
         <ReadingSettingsPanel />
+        <DirectMessagesModal />
       </>
     );
   }
@@ -119,6 +121,7 @@ function SanctuaryShell() {
       <AuthGateModal />
       <AvatarCropModal />
       <ReadingSettingsPanel />
+      <DirectMessagesModal />
     </div>
   );
 }

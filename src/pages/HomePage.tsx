@@ -444,15 +444,24 @@ export function HomePage() {
                 >
                   <div>
                     <div className="flex items-center gap-2 text-xs text-[#52605A] dark:text-[#9EB0A8]">
-                      <UserAvatar
-                        avatarId={post.author.avatarId}
-                        name={post.author.displayName}
-                        sizeClass="w-6 h-6"
-                        thumb
-                      />
-                      <span className="font-medium text-[#18221E] dark:text-[#EEF3F0] truncate">
-                        {post.author.displayName}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate('profile', { profileUserId: post.author.id });
+                        }}
+                        className="flex items-center gap-2 min-w-0 text-left group/author hover:underline"
+                      >
+                        <UserAvatar
+                          avatarId={post.author.avatarId}
+                          name={post.author.displayName}
+                          sizeClass="w-6 h-6"
+                          thumb
+                        />
+                        <span className="font-medium text-[#18221E] dark:text-[#EEF3F0] truncate">
+                          {post.author.displayName}
+                        </span>
+                      </button>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-nums shrink-0">
                         {post.entryDate.split('-').reverse().join('/')}

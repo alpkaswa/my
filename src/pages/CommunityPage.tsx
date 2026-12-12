@@ -16,6 +16,8 @@ import {
   AlertCircle,
   Download,
   Copy,
+  MessageSquare,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -27,6 +29,7 @@ import {
   deletePostComment,
   fetchCommunityFeed,
   fetchCommunityPostDetail,
+  fetchPublicProfilesDirectory,
   submitContentReport,
   toggleCommentLike,
   togglePostBookmark,
@@ -38,6 +41,7 @@ import {
   SUGGESTED_TAGS,
   type CommunityPost,
   type PostComment,
+  type PublicMemberSummary,
 } from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
 import { getReadingWidthClass } from '../components/PageBackgroundLayer';
@@ -61,6 +65,7 @@ export function CommunityPage() {
     refreshSiteConfig,
     refreshSiteMusic,
     refreshNotifications,
+    openMessages,
     showToast,
     confirmAction,
   } = useApp();
@@ -98,6 +103,8 @@ export function CommunityPage() {
   } | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [sendingReport, setSendingReport] = useState(false);
+
+  const [communityMembers, setCommunityMembers] = useState<PublicMemberSummary[]>([]);
 
   const feedReqSeqRef = useRef(0);
 
@@ -150,6 +157,20 @@ export function CommunityPage() {
     }, 180);
     return () => clearTimeout(timer);
   }, [fetchFeed]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPublicProfilesDirectory(null, 12)
+      .then((list) => {
+        if (active) setCommunityMembers(list);
+      })
+      .catch(() => {
+        // Silent best-effort directory load
+      });
+    return () => {
+      active = false;
+    };
+  }, [profileVersion, user?.id]);
 
   const activePostIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -854,13 +875,29 @@ export function CommunityPage() {
                         </div>
                       </button>
 
-                      {user?.id === post.userId && (
+                      {user?.id === post.userId ? (
                         <button
                           type="button"
                           onClick={() => navigate('diary', { editEntryId: post.id })}
-                          className="px-3 py-1.5 rounded-lg border site-hairline text-xs text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] whitespace-nowrap transition-colors"
+                          className="px-3 py-1.5 rounded-lg border site-hairline text-xs text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] whitespace-nowrap transition-colors shrink-0"
                         >
                           Chỉnh sửa
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openMessages({
+                              id: post.author.id,
+                              displayName: post.author.displayName,
+                              avatarId: post.author.avatarId,
+                            })
+                          }
+                          className="px-3 py-1.5 min-h-[34px] rounded-xl border site-hairline text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
+                          title={`Nhắn tin cho ${post.author.displayName}`}
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                          <span className="hidden sm:inline">Nhắn tin</span>
                         </button>
                       )}
                     </div>
@@ -1086,6 +1123,61 @@ export function CommunityPage() {
               </div>
             </div>
 
+            {communityMembers.length > 0 && (
+              <div className="md:col-span-2 lg:col-span-1 pt-4 border-t site-hairline">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm font-semibold text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>Bạn viết cộng đồng</span>
+                  </h3>
+                  <span className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+                    {communityMembers.length}
+                  </span>
+                </div>
+                <ul className="space-y-1.5">
+                  {communityMembers.slice(0, 8).map((member) => (
+                    <li
+                      key={member.id}
+                      className="flex items-center justify-between gap-2 py-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigate('profile', { profileUserId: member.id })}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                      >
+                        <UserAvatar
+                          avatarId={member.avatarId}
+                          name={member.displayName}
+                          sizeClass="w-7 h-7"
+                          thumb
+                        />
+                        <span className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate group-hover:underline">
+                          {member.displayName}
+                        </span>
+                      </button>
+                      {member.id !== user?.id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openMessages({
+                              id: member.id,
+                              displayName: member.displayName,
+                              avatarId: member.avatarId,
+                            })
+                          }
+                          className="p-1.5 min-w-[32px] min-h-[32px] rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:text-[#4C7E6D] dark:hover:text-[#62B89A] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] flex items-center justify-center transition-colors shrink-0"
+                          aria-label={`Nhắn tin cho ${member.displayName}`}
+                          title={`Nhắn tin cho ${member.displayName}`}
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="md:col-span-2 lg:col-span-1 pt-4 border-t site-hairline">
               <p className="text-xs italic text-[#6E7D76] dark:text-[#9EB0A8] leading-relaxed">
                 Hãy bình luận lịch sự và tôn trọng câu chuyện của nhau.
@@ -1180,17 +1272,38 @@ export function CommunityPage() {
                   </div>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivePost(null);
-                    setDeletedPostNotice(null);
-                  }}
-                  className="w-10 h-10 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
-                  aria-label="Đóng bài viết"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {activePost.author.id !== user?.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const author = activePost.author;
+                        setActivePost(null);
+                        setDeletedPostNotice(null);
+                        openMessages({
+                          id: author.id,
+                          displayName: author.displayName,
+                          avatarId: author.avatarId,
+                        });
+                      }}
+                      className="px-3 py-1.5 min-h-[38px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                      <span>Nhắn tin</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePost(null);
+                      setDeletedPostNotice(null);
+                    }}
+                    className="w-10 h-10 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                    aria-label="Đóng bài viết"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               {/* Post Body */}
