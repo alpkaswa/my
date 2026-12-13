@@ -382,6 +382,7 @@ export async function writeChunkedAudioDocument(params: {
   // Write parent doc + first batch of chunks atomically, then commit remaining batches concurrently
   const CHUNKS_PER_BATCH = 4;
   const UPLOAD_CONCURRENCY = 4;
+  let firstBatchCommitted = false;
   try {
     const firstSlice = chunks.slice(0, CHUNKS_PER_BATCH);
     const firstBatch = writeBatch(db);
@@ -390,6 +391,7 @@ export async function writeChunkedAudioDocument(params: {
       firstBatch.set(doc(db, collectionName, docId, 'chunks', String(chunk.index)), chunk);
     }
     await firstBatch.commit();
+    firstBatchCommitted = true;
 
     let completedChunks = firstSlice.length;
     onProgress?.(Math.min(98, 12 + Math.round((completedChunks / chunks.length) * 86)));
@@ -423,6 +425,11 @@ export async function writeChunkedAudioDocument(params: {
 
     onProgress?.(100);
   } catch (err) {
+    if (firstBatchCommitted) {
+      await deleteChunkedAudioDocument(collectionName, docId, {
+        knownChunkCount: chunks.length,
+      }).catch(() => {});
+    }
     handleFirestoreError(err, OperationType.WRITE, `${collectionName}/${docId}`);
   }
 

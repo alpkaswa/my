@@ -91,7 +91,7 @@ export function ReadingSettingsPanel() {
                   className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                     guestTheme === 'light'
                       ? 'border-[#4C7E6D] bg-[#EAF2EE]/75 text-[#18221E]'
-                      : 'border-[#2B3632] text-[#9EB0A8]'
+                      : 'border-[#2B3632] text-[#9EB0A8] hover:bg-[#222B28]'
                   }`}
                 >
                   <Sun className="w-4 h-4" />
@@ -103,7 +103,7 @@ export function ReadingSettingsPanel() {
                   className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                     guestTheme === 'dark'
                       ? 'border-[#62B89A] bg-[#111615] text-[#EEF3F0]'
-                      : 'border-[#DCE4DF] text-[#52605A]'
+                      : 'border-[#DCE4DF] text-[#52605A] hover:bg-[#F6F8F7]'
                   }`}
                 >
                   <Moon className="w-4 h-4" />

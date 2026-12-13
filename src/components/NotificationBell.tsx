@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Settings,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
@@ -161,12 +162,12 @@ export function NotificationBell({
         }}
         className={`relative flex items-center justify-center rounded-xl transition-colors ${
           compact
-            ? 'min-w-[44px] min-h-[44px] text-[#52605A] dark:text-[#9EB0A8]'
+            ? 'min-w-[32px] min-[400px]:min-w-[40px] min-h-[44px] text-[#52605A] dark:text-[#9EB0A8]'
             : 'min-w-[40px] min-h-[40px] bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
         }`}
         aria-label={`Thông báo${unreadNotificationCount > 0 ? ` (${unreadNotificationCount} chưa đọc)` : ''}`}
       >
-        <Bell className={compact ? 'w-5 h-5' : 'w-4 h-4'} />
+        <Bell className={compact ? 'w-[18px] h-[18px]' : 'w-4 h-4'} />
         {unreadNotificationCount > 0 && (
           <>
             <span
@@ -257,8 +258,16 @@ export function NotificationBell({
                 </div>
               </div>
 
+              <AnimatePresence mode="wait" initial={false}>
               {showSettings ? (
-                <div className="p-4 space-y-3 overflow-y-auto overscroll-contain">
+                <motion.div
+                  key="notif-settings"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="p-4 space-y-3 overflow-y-auto overscroll-contain"
+                >
                   {[
                     {
                       key: 'inAppEnabled' as const,
@@ -321,9 +330,16 @@ export function NotificationBell({
                   <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] leading-relaxed pt-1">
                     Thông báo chỉ hiển thị trực tiếp trên website, không tự gửi email hay thông báo ra ngoài thiết bị.
                   </p>
-                </div>
+                </motion.div>
               ) : (
-                <>
+                <motion.div
+                  key="notif-list-shell"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex flex-col min-h-0 flex-1 overflow-hidden"
+                >
                   {/* Category Filter Tabs */}
                   <div className="px-4 border-b border-[#DCE4DF] dark:border-[#2B3632] flex items-center gap-4 overflow-x-auto no-scrollbar shrink-0">
                     {(
@@ -333,6 +349,7 @@ export function NotificationBell({
                         { id: 'comment', label: 'Bình luận' },
                         { id: 'comment_like', label: 'Thích bình luận' },
                         { id: 'post_bookmark', label: 'Lưu bài' },
+                        { id: 'follow', label: 'Theo dõi' },
                       ] as { id: FilterKind; label: string }[]
                     ).map((tab) => {
                       const active = filter === tab.id;
@@ -362,6 +379,14 @@ export function NotificationBell({
 
                   {/* Notifications List */}
                   <div className="overflow-y-auto overscroll-contain flex-1 divide-y divide-[#DCE4DF]/70 dark:divide-[#2B3632]">
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={filter}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, transition: { duration: 0.08 } }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      >
                     {notificationsLoading && notifications.length === 0 ? (
                       <div className="p-6 space-y-3">
                         <div className="h-14 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
@@ -381,6 +406,7 @@ export function NotificationBell({
                       filtered.map((n) => {
                         const isBookmark = n.type === 'post_bookmark';
                         const isComment = n.type === 'comment';
+                        const isFollow = n.type === 'follow';
                         return (
                           <div
                             key={n.id}
@@ -404,7 +430,7 @@ export function NotificationBell({
                               />
                               <span
                                 className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-white dark:border-[#19201E] flex items-center justify-center ${
-                                  isBookmark || isComment
+                                  isBookmark || isComment || isFollow
                                     ? 'bg-[#4C7E6D] text-white'
                                     : 'bg-[#C9685D] text-white'
                                 }`}
@@ -414,6 +440,8 @@ export function NotificationBell({
                                   <Bookmark className="w-2.5 h-2.5 fill-current" />
                                 ) : isComment ? (
                                   <MessageCircle className="w-2.5 h-2.5 fill-current" />
+                                ) : isFollow ? (
+                                  <UserPlus className="w-2.5 h-2.5" />
                                 ) : (
                                   <Heart className="w-2.5 h-2.5 fill-current" />
                                 )}
@@ -457,7 +485,7 @@ export function NotificationBell({
                                 </span>
 
                                 <div className="flex items-center gap-1">
-                                  {n.entryId && (
+                                  {n.entryId ? (
                                     <button
                                       type="button"
                                       onClick={() => handleOpenNotification(n)}
@@ -467,6 +495,17 @@ export function NotificationBell({
                                         ? 'Xem bình luận'
                                         : 'Xem bài viết'}
                                     </button>
+                                  ) : (
+                                    n.type === 'follow' &&
+                                    n.actorId && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenNotification(n)}
+                                        className="px-2 py-1 rounded-md text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
+                                      >
+                                        Xem trang cá nhân
+                                      </button>
+                                    )
                                   )}
 
                                   {!n.isRead && (
@@ -497,9 +536,12 @@ export function NotificationBell({
                         );
                       })
                     )}
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
-                </>
+                </motion.div>
               )}
+              </AnimatePresence>
             </motion.div>
           </>
         )}

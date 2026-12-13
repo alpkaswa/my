@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -178,6 +178,7 @@ export function DashboardPage() {
 
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
     async (opts?: { throwOnError?: boolean }) => {
@@ -186,15 +187,15 @@ export function DashboardPage() {
         return;
       }
       setLoading(true);
+      setErrorMsg(null);
       try {
         const res = await computeDashboardOverview(user.id, range, selectedMonth);
         setData(res);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể tải dữ liệu thống kê.';
+        setErrorMsg(msg);
         if (opts?.throwOnError) throw err;
-        showToast(
-          err instanceof Error ? err.message : 'Không thể tải dữ liệu thống kê.',
-          'error'
-        );
+        showToast(msg, 'error');
       } finally {
         setLoading(false);
       }
@@ -308,8 +309,28 @@ export function DashboardPage() {
       </div>
 
       {/* Unified Architectural 5-Metric Strip */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={loading && !data ? 'loading' : errorMsg && !data ? 'error' : data ? `range-${range}` : 'empty'}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-8"
+        >
       {loading && !data ? (
         <div className="h-28 rounded-2xl site-paper-sheet border animate-pulse" />
+      ) : errorMsg && !data ? (
+        <div className="site-paper-sheet rounded-2xl border p-8 text-center space-y-3">
+          <p className="text-sm text-[#B55654] dark:text-[#E58E87]">{errorMsg}</p>
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium"
+          >
+            Thử tải lại
+          </button>
+        </div>
       ) : data ? (
         <>
           <section className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-5 gap-px bg-[#DCE4DF] dark:bg-[#2B3632] rounded-2xl border site-hairline overflow-hidden shadow-xs">
@@ -414,11 +435,21 @@ export function DashboardPage() {
                 </div>
               </div>
 
-              <MoodTrendSvgChart
-                series={activeTrendSeries}
-                hoveredIdx={hoveredTrendIdx}
-                onHover={setHoveredTrendIdx}
-              />
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={trendMode}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, transition: { duration: 0.08 } }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <MoodTrendSvgChart
+                    series={activeTrendSeries}
+                    hoveredIdx={hoveredTrendIdx}
+                    onHover={setHoveredTrendIdx}
+                  />
+                </motion.div>
+              </AnimatePresence>
 
               <div className="mt-4 pt-4 border-t site-hairline flex flex-wrap items-center justify-between gap-4 text-xs text-[#52605A] dark:text-[#9EB0A8]">
                 <span>
@@ -437,7 +468,7 @@ export function DashboardPage() {
             </div>
 
             {/* Emotion Distribution */}
-            <div className="lg:col-span-5 site-paper-sheet rounded-2xl border p-4 sm:p-6 lg:p-7">
+            <div className="lg:col-span-5 site-paper-sheet site-card-hover rounded-2xl border p-4 sm:p-6 lg:p-7">
               <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
                 Phân bố cảm xúc
               </h2>
@@ -610,7 +641,7 @@ export function DashboardPage() {
                         <div key={e.id} className="py-3 first:pt-0">
                           <div className="flex items-start justify-between gap-2">
                             <h4 className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                              {e.title}
+                              {e.title || 'Trang nhật ký không tiêu đề'}
                             </h4>
                             <button
                               type="button"
@@ -628,9 +659,18 @@ export function DashboardPage() {
 
                       {selectedDayInfo.voices.map((v) => (
                         <div key={v.id} className="py-3">
-                          <p className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
-                            Bản ghi âm · {v.title}
-                          </p>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A]">
+                              Bản ghi âm · {v.title}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => navigate('voice')}
+                              className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline shrink-0"
+                            >
+                              Mở Ghi âm
+                            </button>
+                          </div>
                           {v.transcript && (
                             <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8] line-clamp-2">
                               {v.transcript}
@@ -747,6 +787,8 @@ export function DashboardPage() {
           </section>
         </>
       ) : null}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

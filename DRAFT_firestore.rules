@@ -709,14 +709,15 @@ service cloud.firestore {
             )) ||
           // Tier 2b: Atomic comment counter synced with /comments/{lastCommentId}
           (existing().visibility == 'public' &&
-            existing().hiddenByAdmin == false &&
             incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId']) &&
             incoming().lastCommentId is string &&
             isValidId(incoming().lastCommentId) && (
-              (incoming().commentsCount == existing().commentsCount + 1 &&
+              (existing().hiddenByAdmin == false &&
+                incoming().commentsCount == existing().commentsCount + 1 &&
                 !exists(/databases/$(database)/documents/diaryEntries/$(entryId)/comments/$(incoming().lastCommentId)) &&
                 existsAfter(/databases/$(database)/documents/diaryEntries/$(entryId)/comments/$(incoming().lastCommentId))) ||
-              (incoming().commentsCount == existing().commentsCount - 1 &&
+              ((existing().hiddenByAdmin == false || isAdmin()) &&
+                incoming().commentsCount == existing().commentsCount - 1 &&
                 exists(/databases/$(database)/documents/diaryEntries/$(entryId)/comments/$(incoming().lastCommentId)) &&
                 !existsAfter(/databases/$(database)/documents/diaryEntries/$(entryId)/comments/$(incoming().lastCommentId)))
             ))

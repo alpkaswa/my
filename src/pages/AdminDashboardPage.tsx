@@ -75,6 +75,7 @@ import {
   type AdminUserRow,
 } from '../lib/firebaseService';
 import {
+  DEFAULT_APPEARANCE,
   DEFAULT_BRANDING,
   FONT_OPTIONS,
   THEME_PRESETS,
@@ -89,6 +90,11 @@ import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
 import { RefreshButton } from '../components/RefreshButton';
 
 type AdminTab = 'overview' | 'users' | 'moderation' | 'music' | 'appearance' | 'system';
+
+function toSafeHexColor(value: string | undefined, fallback: string): string {
+  const trimmed = (value || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -132,6 +138,7 @@ export function AdminDashboardPage() {
     bumpCommunityVersion,
     musicVersion,
     profileVersion,
+    openCommunityPost,
     showToast,
     confirmAction,
   } = useApp();
@@ -148,6 +155,8 @@ export function AdminDashboardPage() {
   // Users
   const [userSearch, setUserSearch] = useState('');
   const [usersList, setUsersList] = useState<AdminUserRow[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
 
   // Moderation
   const [postSearch, setPostSearch] = useState('');
@@ -196,6 +205,8 @@ export function AdminDashboardPage() {
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editTrackTitle, setEditTrackTitle] = useState('');
   const [editTrackArtist, setEditTrackArtist] = useState('');
+  const [musicLoading, setMusicLoading] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
 
   // Independent Ambient Background Music (Nhạc nền)
   const [ambientTracksList, setAmbientTracksList] = useState<SiteAmbientTrack[]>([]);
@@ -221,6 +232,8 @@ export function AdminDashboardPage() {
 
   // System logs & backup
   const [allLogs, setAllLogs] = useState<AdminLogRow[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
 
   const musicFileRef = useRef<HTMLInputElement | null>(null);
   const ambientFileRef = useRef<HTMLInputElement | null>(null);
@@ -273,13 +286,18 @@ export function AdminDashboardPage() {
 
   const loadUsers = useCallback(
     async (options?: { throwOnError?: boolean }) => {
+      setUsersLoading(true);
+      setUsersError(null);
       try {
         const users = await fetchAdminUsers(userSearch);
         setUsersList(users);
       } catch (err) {
         const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách thành viên.');
+        setUsersError(msg);
         if (options?.throwOnError) throw err;
         showToast(msg, 'error');
+      } finally {
+        setUsersLoading(false);
       }
     },
     [showToast, userSearch]
@@ -321,6 +339,8 @@ export function AdminDashboardPage() {
 
   const loadMusic = useCallback(
     async (options?: { throwOnError?: boolean }) => {
+      setMusicLoading(true);
+      setMusicError(null);
       try {
         const [res, ambientRes] = await Promise.all([
           adminLoadMusicLibrary(),
@@ -331,8 +351,11 @@ export function AdminDashboardPage() {
         setAmbientTracksList(ambientRes);
       } catch (err) {
         const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải thư viện nhạc.');
+        setMusicError(msg);
         if (options?.throwOnError) throw err;
         showToast(msg, 'error');
+      } finally {
+        setMusicLoading(false);
       }
     },
     [showToast]
@@ -340,13 +363,18 @@ export function AdminDashboardPage() {
 
   const loadLogs = useCallback(
     async (options?: { throwOnError?: boolean }) => {
+      setLogsLoading(true);
+      setLogsError(null);
       try {
         const logs = await adminFetchSystemLogs();
         setAllLogs(logs);
       } catch (err) {
         const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải nhật ký hệ thống.');
+        setLogsError(msg);
         if (options?.throwOnError) throw err;
         showToast(msg, 'error');
+      } finally {
+        setLogsLoading(false);
       }
     },
     [showToast]
@@ -405,8 +433,10 @@ export function AdminDashboardPage() {
   if (!user || user.role !== 'admin') {
     return (
       <div className="max-w-xl mx-auto site-paper-sheet rounded-2xl border p-8 text-center">
-        <p className="font-serif-display text-xl font-semibold">Quyền truy cập hạn chế</p>
-        <p className="mt-2 text-sm text-[#666666]">
+        <p className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+          Quyền truy cập hạn chế
+        </p>
+        <p className="mt-2 text-sm text-[#52605A] dark:text-[#9EB0A8]">
           Trang này chỉ dành cho Quản trị viên của hệ thống.
         </p>
       </div>
@@ -701,11 +731,26 @@ export function AdminDashboardPage() {
       >
     >
   ) => {
+    const nextPatch = { ...patch };
+    if ('title' in nextPatch) {
+      const trimmedTitle = (nextPatch.title || '').trim();
+      if (!trimmedTitle) {
+        showToast('Vui lòng nhập tên bài hát.', 'error');
+        return;
+      }
+      nextPatch.title = trimmedTitle;
+    }
+    if ('artist' in nextPatch) {
+      nextPatch.artist = (nextPatch.artist || '').trim() || 'Góc Riêng';
+    }
     try {
-      await adminUpdateMusicTrack(user, trackId, patch);
+      await adminUpdateMusicTrack(user, trackId, nextPatch);
       await loadMusic();
       void refreshSiteMusic();
       setEditingTrackId(null);
+      if ('title' in nextPatch || 'artist' in nextPatch) {
+        showToast('Đã cập nhật bài hát.', 'success');
+      }
     } catch {
       showToast('Không thể cập nhật bài hát.', 'error');
     }
@@ -723,6 +768,7 @@ export function AdminDashboardPage() {
       await adminReorderMusicTracks(user, prevTracks, idx, nextIdx);
       void refreshSiteMusic();
     } catch {
+      showToast('Không thể thay đổi thứ tự bài hát.', 'error');
       await loadMusic();
     }
   };
@@ -802,11 +848,23 @@ export function AdminDashboardPage() {
     trackId: string,
     patch: Partial<Pick<SiteAmbientTrack, 'title' | 'isEnabled' | 'isDefault' | 'sortOrder'>>
   ) => {
+    const nextPatch = { ...patch };
+    if ('title' in nextPatch) {
+      const trimmedTitle = (nextPatch.title || '').trim();
+      if (!trimmedTitle) {
+        showToast('Vui lòng nhập tên bản nhạc nền.', 'error');
+        return;
+      }
+      nextPatch.title = trimmedTitle;
+    }
     try {
-      await adminUpdateAmbientTrack(user, trackId, patch);
+      await adminUpdateAmbientTrack(user, trackId, nextPatch);
       await loadMusic();
       void refreshAmbientMusic();
       setEditingAmbientId(null);
+      if ('title' in nextPatch) {
+        showToast('Đã cập nhật nhạc nền.', 'success');
+      }
     } catch {
       showToast('Không thể cập nhật nhạc nền.', 'error');
     }
@@ -824,6 +882,7 @@ export function AdminDashboardPage() {
       await adminReorderAmbientTracks(user, prevTracks, idx, nextIdx);
       void refreshAmbientMusic();
     } catch {
+      showToast('Không thể thay đổi thứ tự nhạc nền.', 'error');
       await loadMusic();
     }
   };
@@ -941,6 +1000,7 @@ export function AdminDashboardPage() {
     try {
       await adminResetAppearance(user);
       draftAppDirtyRef.current = false;
+      setDraftApp({ ...DEFAULT_APPEARANCE });
       await refreshSiteConfig();
       showToast('Đã khôi phục giao diện mặc định.', 'info');
     } catch {
@@ -1015,6 +1075,8 @@ export function AdminDashboardPage() {
         appearance: appPatch,
         branding: brandPatch,
       });
+      draftAppDirtyRef.current = false;
+      draftBrandDirtyRef.current = false;
       await refreshSiteConfig();
       showToast('Đã khôi phục cấu hình giao diện & thương hiệu thành công.', 'success');
     } catch (err) {
@@ -1083,6 +1145,15 @@ export function AdminDashboardPage() {
         })}
       </div>
 
+      {/* Active Admin Tab Content */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        >
       {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && !stats && (
         <div className="site-paper-sheet rounded-2xl border p-6 space-y-4">
@@ -1165,12 +1236,13 @@ export function AdminDashboardPage() {
             <AnimatePresence initial={false}>
               {logsExpanded && (
                 <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="mt-3 pt-3 border-t border-[#DCE4DF] dark:border-[#2B3632]"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
                 >
+                  <div className="mt-3 pt-3 border-t border-[#DCE4DF] dark:border-[#2B3632]">
                   {recentLogs.length === 0 ? (
                     <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
                       Chưa có nhật ký hoạt động nào.
@@ -1189,6 +1261,7 @@ export function AdminDashboardPage() {
                       ))}
                     </ul>
                   )}
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1216,6 +1289,31 @@ export function AdminDashboardPage() {
             </div>
           </div>
 
+          {usersError && (
+            <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+              <span>{usersError}</span>
+              <button
+                type="button"
+                onClick={() => void loadUsers()}
+                className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          )}
+
+          {usersLoading && usersList.length === 0 ? (
+            <div className="space-y-3 py-2">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-14 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+              ))}
+            </div>
+          ) : usersList.length === 0 ? (
+            <p className="py-4 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+              {userSearch.trim() ? 'Không tìm thấy thành viên nào khớp từ khóa.' : 'Chưa có thành viên nào.'}
+            </p>
+          ) : (
+            <>
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
             {usersList.map((u) => (
@@ -1393,12 +1491,27 @@ export function AdminDashboardPage() {
               </tbody>
             </table>
           </div>
+            </>
+          )}
         </section>
       )}
 
       {/* TAB 3: MODERATION */}
       {tab === 'moderation' && (
         <div className="space-y-6">
+          {moderationError && (
+            <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+              <span>{moderationError}</span>
+              <button
+                type="button"
+                onClick={() => void loadModeration()}
+                className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          )}
+
           {/* Reports */}
           <section className="site-paper-sheet rounded-2xl border p-6 space-y-4">
             <h2 className="font-serif-display text-xl font-semibold">
@@ -1425,24 +1538,35 @@ export function AdminDashboardPage() {
                         </strong>
                       </p>
                     </div>
-                    {r.status === 'open' && (
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.target_type === 'post' && r.target_id && (
                         <button
                           type="button"
-                          onClick={() => handleReportStatus(r.id, 'resolved')}
-                          className="px-3 py-1.5 rounded-lg site-btn-primary text-xs inline-flex items-center gap-1"
+                          onClick={() => openCommunityPost(r.target_id)}
+                          className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs inline-flex items-center gap-1 transition-colors"
                         >
-                          <Check className="w-3.5 h-3.5" /> Đã xử lý
+                          <Eye className="w-3.5 h-3.5" /> Xem bài
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleReportStatus(r.id, 'dismissed')}
-                          className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] text-xs inline-flex items-center gap-1"
-                        >
-                          <X className="w-3.5 h-3.5" /> Bỏ qua
-                        </button>
-                      </div>
-                    )}
+                      )}
+                      {r.status === 'open' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleReportStatus(r.id, 'resolved')}
+                            className="px-3 py-1.5 rounded-lg site-btn-primary text-xs inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Đã xử lý
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReportStatus(r.id, 'dismissed')}
+                            className="px-3 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] text-xs inline-flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" /> Bỏ qua
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -1601,13 +1725,26 @@ export function AdminDashboardPage() {
                       </p>
                       <p className="mt-1 text-[#52605A] dark:text-[#9EB0A8]">{c.content}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteComment(c)}
-                      className="p-1.5 rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] shrink-0 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {c.entry_id && (
+                        <button
+                          type="button"
+                          onClick={() => openCommunityPost(c.entry_id, c.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Xem</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteComment(c)}
+                        className="p-1.5 rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] shrink-0 transition-colors"
+                        aria-label="Xóa bình luận"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -1619,6 +1756,19 @@ export function AdminDashboardPage() {
       {/* TAB 4: SHARED WEBSITE MUSIC LIBRARY & INDEPENDENT AMBIENT MUSIC */}
       {tab === 'music' && (
         <div className="space-y-8">
+          {musicError && (
+            <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+              <span>{musicError}</span>
+              <button
+                type="button"
+                onClick={() => void loadMusic()}
+                className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          )}
+
           {/* Section A: Independent Background Music (Nhạc nền riêng) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <section className="lg:col-span-5 site-paper-sheet rounded-2xl border p-6 space-y-4">
@@ -1707,7 +1857,13 @@ export function AdminDashboardPage() {
                   Danh sách nhạc nền ({ambientTracksList.length})
                 </h2>
               </div>
-              {ambientTracksList.length === 0 ? (
+              {musicLoading && ambientTracksList.length === 0 ? (
+                <div className="space-y-2.5 py-2">
+                  {[0, 1].map((i) => (
+                    <div key={i} className="h-14 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+                  ))}
+                </div>
+              ) : ambientTracksList.length === 0 ? (
                 <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-6">
                   Chưa có bản nhạc nền riêng nào. Hãy tải lên bản nhạc nhẹ nhàng để hiển thị ở khung nhạc nền.
                 </p>
@@ -1793,8 +1949,18 @@ export function AdminDashboardPage() {
                         <div className="pt-2 flex flex-wrap gap-2">
                           <input
                             type="text"
+                            maxLength={140}
                             value={editAmbientTitle}
                             onChange={(e) => setEditAmbientTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleUpdateAmbient(tr.id, { title: editAmbientTitle });
+                              } else if (e.key === 'Escape') {
+                                setEditingAmbientId(null);
+                              }
+                            }}
+                            placeholder="Tên bản nhạc nền..."
                             className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
                           />
                           <button
@@ -1966,7 +2132,13 @@ export function AdminDashboardPage() {
               <h2 className="font-serif-display text-xl font-semibold">
                 Danh sách bài hát hệ thống ({musicTracks.length})
               </h2>
-              {musicTracks.length === 0 ? (
+              {musicLoading && musicTracks.length === 0 ? (
+                <div className="space-y-2.5 py-2">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-14 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+                  ))}
+                </div>
+              ) : musicTracks.length === 0 ? (
                 <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-6">Chưa có bài hát chung nào.</p>
               ) : (
                 <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
@@ -2059,14 +2231,40 @@ export function AdminDashboardPage() {
                         <div className="pt-2 flex flex-wrap gap-2">
                           <input
                             type="text"
+                            maxLength={140}
                             value={editTrackTitle}
                             onChange={(e) => setEditTrackTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleUpdateTrack(tr.id, {
+                                  title: editTrackTitle,
+                                  artist: editTrackArtist,
+                                });
+                              } else if (e.key === 'Escape') {
+                                setEditingTrackId(null);
+                              }
+                            }}
+                            placeholder="Tên bài hát..."
                             className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
                           />
                           <input
                             type="text"
+                            maxLength={120}
                             value={editTrackArtist}
                             onChange={(e) => setEditTrackArtist(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleUpdateTrack(tr.id, {
+                                  title: editTrackTitle,
+                                  artist: editTrackArtist,
+                                });
+                              } else if (e.key === 'Escape') {
+                                setEditingTrackId(null);
+                              }
+                            }}
+                            placeholder="Nghệ sĩ..."
                             className="flex-1 px-3 py-1.5 rounded-lg bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
                           />
                           <button
@@ -2167,7 +2365,7 @@ export function AdminDashboardPage() {
                     <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632]">
                       <input
                         type="color"
-                        value={draftApp[c.key]}
+                        value={toSafeHexColor(draftApp[c.key], DEFAULT_APPEARANCE[c.key])}
                         onChange={(e) => updateDraftApp({ ...draftApp, [c.key]: e.target.value })}
                         className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
                       />
@@ -2305,12 +2503,23 @@ export function AdminDashboardPage() {
                     <p className="text-xs font-medium">Kiểu nền chính (Trang chủ / Toàn web)</p>
                     <select
                       value={draftApp.homeBgType}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextType = e.target.value as SiteAppearanceConfig['homeBgType'];
+                        let nextVal = draftApp.homeBgValue;
+                        if (nextType === 'solid') {
+                          nextVal = toSafeHexColor(nextVal, '#EBF0ED');
+                        } else if (
+                          nextType === 'gradient' &&
+                          (!nextVal.trim() || /^#[0-9a-fA-F]{6}$/.test(nextVal.trim()))
+                        ) {
+                          nextVal = 'linear-gradient(135deg, #F6F8F7, #DCEAE3)';
+                        }
                         updateDraftApp({
                           ...draftApp,
-                          homeBgType: e.target.value as SiteAppearanceConfig['homeBgType'],
-                        })
-                      }
+                          homeBgType: nextType,
+                          homeBgValue: nextVal,
+                        });
+                      }}
                       className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
                     >
                       <option value="default">Mặc định tối giản</option>
@@ -2321,7 +2530,7 @@ export function AdminDashboardPage() {
                     {draftApp.homeBgType === 'solid' && (
                       <input
                         type="color"
-                        value={draftApp.homeBgValue || '#EBF0ED'}
+                        value={toSafeHexColor(draftApp.homeBgValue, '#EBF0ED')}
                         onChange={(e) => updateDraftApp({ ...draftApp, homeBgValue: e.target.value })}
                         className="w-full h-9 rounded-lg cursor-pointer"
                       />
@@ -2342,12 +2551,24 @@ export function AdminDashboardPage() {
                       <p className="text-xs font-medium">Nền riêng trang Cộng đồng</p>
                       <select
                         value={draftApp.communityBgType}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextType = e.target
+                            .value as SiteAppearanceConfig['communityBgType'];
+                          let nextVal = draftApp.communityBgValue;
+                          if (nextType === 'solid') {
+                            nextVal = toSafeHexColor(nextVal, '#EBF0ED');
+                          } else if (
+                            nextType === 'gradient' &&
+                            (!nextVal.trim() || /^#[0-9a-fA-F]{6}$/.test(nextVal.trim()))
+                          ) {
+                            nextVal = 'linear-gradient(135deg, #F6F8F7, #DCEAE3)';
+                          }
                           updateDraftApp({
                             ...draftApp,
-                            communityBgType: e.target.value as SiteAppearanceConfig['communityBgType'],
-                          })
-                        }
+                            communityBgType: nextType,
+                            communityBgValue: nextVal,
+                          });
+                        }}
                         className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
                       >
                         <option value="default">Mặc định tối giản</option>
@@ -2358,7 +2579,7 @@ export function AdminDashboardPage() {
                       {draftApp.communityBgType === 'solid' && (
                         <input
                           type="color"
-                          value={draftApp.communityBgValue || '#EBF0ED'}
+                          value={toSafeHexColor(draftApp.communityBgValue, '#EBF0ED')}
                           onChange={(e) =>
                             updateDraftApp({ ...draftApp, communityBgValue: e.target.value })
                           }
@@ -2732,7 +2953,25 @@ export function AdminDashboardPage() {
             <h2 className="font-serif-display text-xl font-semibold">
               Nhật ký thao tác quản trị ({allLogs.length})
             </h2>
-            {allLogs.length === 0 ? (
+            {logsError && (
+              <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+                <span>{logsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadLogs()}
+                  className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+                >
+                  Thử tải lại
+                </button>
+              </div>
+            )}
+            {logsLoading && allLogs.length === 0 ? (
+              <div className="space-y-2.5 py-2">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-10 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+                ))}
+              </div>
+            ) : allLogs.length === 0 ? (
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chưa có nhật ký nào.</p>
             ) : (
               <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
@@ -2751,6 +2990,8 @@ export function AdminDashboardPage() {
           </section>
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
 
       {/* Edit Post Modal (Author Admin's own post) */}
       <AnimatePresence>

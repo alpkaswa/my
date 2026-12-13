@@ -71,6 +71,13 @@ export function CommunityPage() {
   } = useApp();
 
   const [tab, setTab] = useState<FeedTab>('latest');
+
+  useEffect(() => {
+    if (!user && tab === 'saved') {
+      setTab('latest');
+      setPage(1);
+    }
+  }, [tab, user]);
   const [query, setQuery] = useState('');
   const [moodFilter, setMoodFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
@@ -91,6 +98,7 @@ export function CommunityPage() {
   const [exportingCard, setExportingCard] = useState(false);
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
@@ -107,6 +115,7 @@ export function CommunityPage() {
   const [communityMembers, setCommunityMembers] = useState<PublicMemberSummary[]>([]);
 
   const feedReqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
 
   const hasCustomBg = !appearance.useSharedBg
     ? appearance.communityBgType !== 'default'
@@ -177,15 +186,28 @@ export function CommunityPage() {
     activePostIdRef.current = activePost?.id ?? null;
   }, [activePost?.id]);
 
+  const closePostModal = useCallback(() => {
+    activePostIdRef.current = null;
+    detailReqSeqRef.current += 1;
+    setActivePost(null);
+    setDeletedPostNotice(null);
+    setComments([]);
+    setCommentsError(null);
+    setLoadingComments(false);
+    setHighlightedCommentId(null);
+  }, []);
+
   useEffect(() => {
     if (communityVersion === 0 && profileVersion === 0) return;
     fetchFeed(true);
     const openId = activePostIdRef.current;
     if (openId) {
+      const reqSeq = detailReqSeqRef.current;
       fetchCommunityPostDetail(openId, user?.id ?? null, user?.role === 'admin')
         .then((res) => {
-          if (activePostIdRef.current === openId) {
+          if (activePostIdRef.current === openId && detailReqSeqRef.current === reqSeq) {
             setDeletedPostNotice(null);
+            setCommentsError(null);
             setActivePost(res.post);
             setComments(res.comments);
           }
@@ -194,7 +216,8 @@ export function CommunityPage() {
           const msg = err instanceof Error ? err.message : '';
           if (
             activePostIdRef.current === openId &&
-            /không còn|đã được ẩn|permission|insufficient/i.test(msg)
+            detailReqSeqRef.current === reqSeq &&
+            /không còn tồn tại|không còn công khai|đã được ẩn/i.test(msg)
           ) {
             setDeletedPostNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
             setComments([]);
@@ -258,8 +281,7 @@ export function CommunityPage() {
         if (reportTarget) {
           setReportTarget(null);
         } else {
-          setActivePost(null);
-          setDeletedPostNotice(null);
+          closePostModal();
         }
       }
     };
@@ -267,7 +289,7 @@ export function CommunityPage() {
     return () => {
       window.removeEventListener('keydown', handleKey);
     };
-  }, [activePost, reportTarget]);
+  }, [activePost, closePostModal, reportTarget]);
 
   useEffect(() => {
     setReportReason('');
@@ -279,12 +301,23 @@ export function CommunityPage() {
     const { postId, commentId } = pendingPostTarget;
     clearPendingPostTarget();
 
+    const reqSeq = ++detailReqSeqRef.current;
+    activePostIdRef.current = postId;
     setDeletedPostNotice(null);
+    setCommentsError(null);
     setLoadingComments(true);
     setComments([]);
+
+    const matchedInFeed = posts.find((p) => p.id === postId);
+    if (matchedInFeed) {
+      setActivePost(matchedInFeed);
+    }
+
     fetchCommunityPostDetail(postId, user?.id ?? null, user?.role === 'admin')
       .then((res) => {
+        if (detailReqSeqRef.current !== reqSeq || activePostIdRef.current !== postId) return;
         setDeletedPostNotice(null);
+        setCommentsError(null);
         setActivePost(res.post);
         setComments(res.comments);
         if (commentId) {
@@ -298,20 +331,38 @@ export function CommunityPage() {
           }, 4200);
         }
       })
-      .catch(() => {
-        setPosts((prev) => prev.filter((p) => p.id !== postId));
-        showToast(
-          'Bài viết hoặc bình luận liên quan không còn tồn tại hoặc đã chuyển sang riêng tư.',
-          'info'
-        );
+      .catch((err) => {
+        if (detailReqSeqRef.current !== reqSeq || activePostIdRef.current !== postId) return;
+        const rawMsg = err instanceof Error ? err.message : '';
+        if (/không còn tồn tại|không còn công khai|đã được ẩn/i.test(rawMsg)) {
+          setPosts((prev) => prev.filter((p) => p.id !== postId));
+          showToast(
+            rawMsg || 'Bài viết hoặc bình luận liên quan không còn tồn tại hoặc đã chuyển sang riêng tư.',
+            'info'
+          );
+          if (matchedInFeed) {
+            setDeletedPostNotice(rawMsg);
+          } else {
+            activePostIdRef.current = null;
+          }
+        } else {
+          const friendly = getFriendlyFirebaseErrorMessage(err, 'Không thể tải bài viết và bình luận.');
+          setCommentsError(friendly);
+          showToast(friendly, 'error');
+        }
       })
       .finally(() => {
-        setLoadingComments(false);
+        if (detailReqSeqRef.current === reqSeq) {
+          setLoadingComments(false);
+        }
       });
-  }, [clearPendingPostTarget, pendingPostTarget, showToast, user?.id, user?.role]);
+  }, [clearPendingPostTarget, pendingPostTarget, posts, showToast, user?.id, user?.role]);
 
   const openPostDetail = async (post: CommunityPost) => {
+    const reqSeq = ++detailReqSeqRef.current;
+    activePostIdRef.current = post.id;
     setDeletedPostNotice(null);
+    setCommentsError(null);
     setActivePost(post);
     setLoadingComments(true);
     setComments([]);
@@ -322,25 +373,29 @@ export function CommunityPage() {
         user?.id ?? null,
         user?.role === 'admin'
       );
-      if (activePostIdRef.current === post.id) {
+      if (detailReqSeqRef.current === reqSeq && activePostIdRef.current === post.id) {
         setDeletedPostNotice(null);
+        setCommentsError(null);
         setActivePost(res.post);
         setComments(res.comments);
       }
     } catch (err) {
+      if (detailReqSeqRef.current !== reqSeq || activePostIdRef.current !== post.id) return;
       const msg = err instanceof Error ? err.message : '';
-      if (/không còn|đã được ẩn|permission|insufficient/i.test(msg)) {
+      if (/không còn tồn tại|không còn công khai|đã được ẩn/i.test(msg)) {
         setPosts((prev) => prev.filter((p) => p.id !== post.id));
         setTotal((prev) => Math.max(0, prev - 1));
-        if (activePostIdRef.current === post.id) {
-          setDeletedPostNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
-          setComments([]);
-        }
+        setDeletedPostNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
+        setComments([]);
       } else {
-        showToast(msg || 'Không thể tải chi tiết bài viết.', 'error');
+        const friendly = getFriendlyFirebaseErrorMessage(err, 'Không thể tải bình luận của bài viết.');
+        setCommentsError(friendly);
+        showToast(friendly, 'error');
       }
     } finally {
-      setLoadingComments(false);
+      if (detailReqSeqRef.current === reqSeq) {
+        setLoadingComments(false);
+      }
     }
   };
 
@@ -355,19 +410,21 @@ export function CommunityPage() {
     }
     const openId = activePostIdRef.current;
     if (openId && !deletedPostNotice) {
+      const reqSeq = detailReqSeqRef.current;
       tasks.push(
         fetchCommunityPostDetail(openId, user?.id ?? null, user?.role === 'admin')
           .then((res) => {
-            if (activePostIdRef.current === openId) {
+            if (activePostIdRef.current === openId && detailReqSeqRef.current === reqSeq) {
               setDeletedPostNotice(null);
+              setCommentsError(null);
               setActivePost(res.post);
               setComments(res.comments);
             }
           })
           .catch((err) => {
             const msg = err instanceof Error ? err.message : '';
-            if (/không còn|đã được ẩn|permission|insufficient/i.test(msg)) {
-              if (activePostIdRef.current === openId) {
+            if (/không còn tồn tại|không còn công khai|đã được ẩn/i.test(msg)) {
+              if (activePostIdRef.current === openId && detailReqSeqRef.current === reqSeq) {
                 setDeletedPostNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
                 setComments([]);
                 setPosts((prev) => prev.filter((p) => p.id !== openId));
@@ -669,13 +726,14 @@ export function CommunityPage() {
         </div>
 
         {/* Collapsible Filters */}
-        <AnimatePresence>
+        <AnimatePresence initial={false}>
           {showFilters && (
             <motion.div
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
             >
               <div className="rounded-2xl site-paper-sheet border p-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -773,6 +831,14 @@ export function CommunityPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
         {/* Story Stream */}
         <div className="lg:col-span-8">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={`${tab}-${page}-${loading ? 'loading' : feedError && posts.length === 0 ? 'error' : posts.length === 0 ? 'empty' : 'list'}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            >
           {loading ? (
             <div className="space-y-5">
               {[1, 2, 3].map((i) => (
@@ -831,8 +897,15 @@ export function CommunityPage() {
                   .join(' · ');
 
                 return (
-                  <article
+                  <motion.article
                     key={post.id}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.24,
+                      delay: Math.min(idx, 5) * 0.03,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     className={`site-paper-sheet site-card-hover rounded-2xl border hover:border-[#B5C6BD] dark:hover:border-[#3A4A43] ${
                       isLead ? 'p-4 sm:p-7 lg:p-8' : 'p-4 sm:p-6 lg:p-7'
                     }`}
@@ -925,18 +998,23 @@ export function CommunityPage() {
                     {/* Images */}
                     {post.images.length > 0 && (
                       <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {post.images.slice(0, 3).map((img) => (
+                        {post.images.slice(0, 3).map((img, idx) => (
                           <button
                             key={img.id}
                             type="button"
                             onClick={() => openPostDetail(post)}
-                            className="aspect-4/3 rounded-xl overflow-hidden border site-hairline"
+                            className="relative aspect-4/3 rounded-xl overflow-hidden border site-hairline"
                           >
                             <PublicMediaImage
                               mediaId={img.id}
                               alt={img.originalName}
                               className="w-full h-full object-cover"
                             />
+                            {idx === 2 && post.images.length > 3 && (
+                              <span className="absolute inset-0 bg-black/45 text-white font-semibold text-sm flex items-center justify-center">
+                                +{post.images.length - 3}
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
@@ -1002,19 +1080,21 @@ export function CommunityPage() {
                           </span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            user
-                              ? setReportTarget({ type: 'post', id: post.id, label: post.title })
-                              : openAuthModal('Đăng nhập để báo cáo nội dung không phù hợp.')
-                          }
-                          className="p-2 min-h-[38px] rounded-xl text-[#6E7D76] hover:text-[#B55654] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
-                          aria-label="Báo cáo bài viết"
-                          title="Báo cáo bài viết"
-                        >
-                          <Flag className="w-3.5 h-3.5" />
-                        </button>
+                        {user?.id !== post.userId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              user
+                                ? setReportTarget({ type: 'post', id: post.id, label: post.title })
+                                : openAuthModal('Đăng nhập để báo cáo nội dung không phù hợp.')
+                            }
+                            className="p-2 min-h-[38px] rounded-xl text-[#6E7D76] hover:text-[#B55654] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors"
+                            aria-label="Báo cáo bài viết"
+                            title="Báo cáo bài viết"
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
 
                       <button
@@ -1025,7 +1105,7 @@ export function CommunityPage() {
                         Xem bài & bình luận
                       </button>
                     </div>
-                  </article>
+                  </motion.article>
                 );
               })}
 
@@ -1059,6 +1139,8 @@ export function CommunityPage() {
               )}
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* Sticky Editorial Reading Rail (Desktop; 2-col on Tablet) */}
@@ -1196,10 +1278,7 @@ export function CommunityPage() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-            onClick={() => {
-              setActivePost(null);
-              setDeletedPostNotice(null);
-            }}
+            onClick={closePostModal}
           >
             <motion.div
               initial={{ opacity: 0, y: 12, scale: 0.985 }}
@@ -1228,8 +1307,7 @@ export function CommunityPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActivePost(null);
-                        setDeletedPostNotice(null);
+                        closePostModal();
                         fetchFeed(false);
                       }}
                       className="px-5 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium"
@@ -1246,8 +1324,7 @@ export function CommunityPage() {
                   type="button"
                   onClick={() => {
                     const authorId = activePost.author.id;
-                    setActivePost(null);
-                    setDeletedPostNotice(null);
+                    closePostModal();
                     navigate('profile', { profileUserId: authorId });
                   }}
                   className="flex items-center gap-3 text-left group"
@@ -1278,8 +1355,7 @@ export function CommunityPage() {
                       type="button"
                       onClick={() => {
                         const author = activePost.author;
-                        setActivePost(null);
-                        setDeletedPostNotice(null);
+                        closePostModal();
                         openMessages({
                           id: author.id,
                           displayName: author.displayName,
@@ -1294,10 +1370,7 @@ export function CommunityPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setActivePost(null);
-                      setDeletedPostNotice(null);
-                    }}
+                    onClick={closePostModal}
                     className="w-10 h-10 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
                     aria-label="Đóng bài viết"
                   >
@@ -1428,7 +1501,7 @@ export function CommunityPage() {
               {/* Comments Section (Hairline-divided rows) */}
               <div className="space-y-4">
                 <h3 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                  Bình luận ({activePost.commentsCount})
+                  Bình luận ({Math.max(activePost.commentsCount, comments.length)})
                 </h3>
 
                 {user ? (
@@ -1467,6 +1540,17 @@ export function CommunityPage() {
 
                 {loadingComments ? (
                   <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Đang tải bình luận...</p>
+                ) : commentsError ? (
+                  <div className="p-4 rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-[#B55654] dark:text-[#E58E87]">{commentsError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void openPostDetail(activePost)}
+                      className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium whitespace-nowrap"
+                    >
+                      Thử tải lại
+                    </button>
+                  </div>
                 ) : comments.length === 0 ? (
                   <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-2">
                     Chưa có bình luận nào.
@@ -1494,8 +1578,9 @@ export function CommunityPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                setActivePost(null);
-                                navigate('profile', { profileUserId: c.author.id });
+                                const authorId = c.author.id;
+                                closePostModal();
+                                navigate('profile', { profileUserId: authorId });
                               }}
                               className="shrink-0 rounded-full"
                             >
@@ -1511,8 +1596,9 @@ export function CommunityPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setActivePost(null);
-                                    navigate('profile', { profileUserId: c.author.id });
+                                    const authorId = c.author.id;
+                                    closePostModal();
+                                    navigate('profile', { profileUserId: authorId });
                                   }}
                                   className="font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:underline"
                                 >

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Mic,
   Pause,
@@ -173,11 +174,13 @@ export function VoiceDiaryPage() {
 
   const [recordings, setRecordings] = useState<VoiceRecording[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editTranscript, setEditTranscript] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const listReqSeqRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -198,20 +201,29 @@ export function VoiceDiaryPage() {
   }, []);
 
   const loadRecordings = async () => {
-    if (!user) {
+    const reqSeq = ++listReqSeqRef.current;
+    if (!user?.id) {
+      setRecordings([]);
+      setEditingId(null);
+      setListError(null);
       setLoadingList(false);
       return;
     }
+    setLoadingList(true);
+    setListError(null);
     try {
       const list = await fetchMyVoiceRecordings(user.id);
+      if (reqSeq !== listReqSeqRef.current) return;
       setRecordings(list);
     } catch (err) {
-      showToast(
-        getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách bản ghi âm.'),
-        'error'
-      );
+      if (reqSeq !== listReqSeqRef.current) return;
+      const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách bản ghi âm.');
+      setListError(msg);
+      showToast(msg, 'error');
     } finally {
-      setLoadingList(false);
+      if (reqSeq === listReqSeqRef.current) {
+        setLoadingList(false);
+      }
     }
   };
 
@@ -267,10 +279,19 @@ export function VoiceDiaryPage() {
       const dataArray = new Uint8Array(bufferLength);
 
       const draw = () => {
+        if (recStateRef.current !== 'recording' && recStateRef.current !== 'paused') {
+          return;
+        }
         const canvas = canvasRef.current;
-        if (!canvas) return;
+        if (!canvas) {
+          animFrameRef.current = requestAnimationFrame(draw);
+          return;
+        }
         const c2d = canvas.getContext('2d');
-        if (!c2d) return;
+        if (!c2d) {
+          animFrameRef.current = requestAnimationFrame(draw);
+          return;
+        }
 
         analyser.getByteFrequencyData(dataArray);
         const w = canvas.width;
@@ -300,7 +321,8 @@ export function VoiceDiaryPage() {
         animFrameRef.current = requestAnimationFrame(draw);
       };
 
-      draw();
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = requestAnimationFrame(draw);
     } catch {
       // Waveform unavailable fallback silently
     }
@@ -552,6 +574,7 @@ export function VoiceDiaryPage() {
       onConfirm: async () => {
         await deleteVoiceRecording(rec);
         setRecordings((prev) => prev.filter((r) => r.id !== rec.id));
+        if (editingId === rec.id) setEditingId(null);
         showToast('Đã xóa bản ghi âm.', 'info');
       },
     });
@@ -610,16 +633,26 @@ export function VoiceDiaryPage() {
             </div>
 
             {/* Live Waveform Canvas */}
-            {(recState === 'recording' || recState === 'paused') && (
-              <div className="mt-6 w-full max-w-md">
-                <canvas
-                  ref={canvasRef}
-                  width={420}
-                  height={72}
-                  className="w-full h-[72px]"
-                />
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {(recState === 'recording' || recState === 'paused') && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden w-full max-w-md"
+                >
+                  <div className="mt-6 w-full">
+                    <canvas
+                      ref={canvasRef}
+                      width={420}
+                      height={72}
+                      className="w-full h-[72px]"
+                    />
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Transport Buttons */}
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
@@ -679,8 +712,15 @@ export function VoiceDiaryPage() {
           </div>
 
           {/* Live Transcript & Post-Recording Editor */}
-          {(recState === 'recording' || recState === 'paused' || recState === 'review') && (
-            <div className="mt-6 space-y-5">
+          <AnimatePresence initial={false}>
+            {(recState === 'recording' || recState === 'paused' || recState === 'review') && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="mt-6 space-y-5"
+              >
               {recState === 'review' && previewUrl && (
                 <div className="p-4 rounded-2xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline space-y-2">
                   <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
@@ -710,6 +750,7 @@ export function VoiceDiaryPage() {
                 </label>
                 <textarea
                   rows={5}
+                  maxLength={30000}
                   value={transcript + (interimText ? ` ${interimText}` : '')}
                   onChange={(e) => {
                     setInterimText('');
@@ -797,8 +838,9 @@ export function VoiceDiaryPage() {
                   </div>
                 </>
               )}
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 
@@ -821,6 +863,18 @@ export function VoiceDiaryPage() {
             {[1, 2].map((i) => (
               <div key={i} className="h-28 rounded-2xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
             ))}
+          </div>
+        ) : listError && recordings.length === 0 ? (
+          <div className="py-8 px-4 text-center space-y-3">
+            <AlertCircle className="w-7 h-7 text-[#B55654] dark:text-[#E58E87] mx-auto" />
+            <p className="text-sm text-[#B55654] dark:text-[#E58E87]">{listError}</p>
+            <button
+              type="button"
+              onClick={() => void loadRecordings()}
+              className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium"
+            >
+              Thử tải lại
+            </button>
           </div>
         ) : recordings.length === 0 ? (
           <p className="py-10 text-center text-sm text-[#52605A] dark:text-[#9EB0A8]">
@@ -853,8 +907,17 @@ export function VoiceDiaryPage() {
                       {isEditing ? (
                         <input
                           type="text"
+                          maxLength={180}
                           value={editTitle}
                           onChange={(e) => setEditTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleUpdateRecording(rec.id);
+                            } else if (e.key === 'Escape') {
+                              setEditingId(null);
+                            }
+                          }}
                           className="mt-2 w-full px-3 py-2 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-medium text-[#18221E] dark:text-[#EEF3F0]"
                         />
                       ) : (
@@ -919,6 +982,7 @@ export function VoiceDiaryPage() {
                   {isEditing ? (
                     <textarea
                       rows={3}
+                      maxLength={30000}
                       value={editTranscript}
                       onChange={(e) => setEditTranscript(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0]"

@@ -1,5 +1,4 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   Pause,
   PenLine,
@@ -479,31 +478,25 @@ export const MindfulRitualsSection = memo(function MindfulRitualsSection({
               </button>
             </div>
 
-            <AnimatePresence mode="wait">
-              {drawnSlip ? (
-                <motion.div
-                  key={drawnSlip.id}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16 }}
-                  className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-4 space-y-1.5"
-                >
-                  <p className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
-                    {formatVietnameseDateFull(drawnSlip.date)}
-                  </p>
-                  <p className="font-serif-display italic text-sm sm:text-base text-[#18221E] dark:text-[#EEF3F0] leading-relaxed">
-                    “{drawnSlip.text}”
-                  </p>
-                </motion.div>
-              ) : (
-                <div className="rounded-xl bg-[#F6F8F7]/70 dark:bg-[#141A18]/70 border site-hairline p-4 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
-                  {allSlips.length > 0
-                    ? `Bạn đang có ${allSlips.length} mảnh ghi chú biết ơn. Bấm rút ngẫu nhiên để đọc lại một kỷ niệm đẹp.`
-                    : 'Hũ ghi chú đang chờ mảnh giấy đầu tiên của bạn hôm nay.'}
-                </div>
-              )}
-            </AnimatePresence>
+            {drawnSlip ? (
+              <div
+                key={drawnSlip.id}
+                className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-4 space-y-1.5 page-enter"
+              >
+                <p className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+                  {formatVietnameseDateFull(drawnSlip.date)}
+                </p>
+                <p className="font-serif-display italic text-sm sm:text-base text-[#18221E] dark:text-[#EEF3F0] leading-relaxed">
+                  “{drawnSlip.text}”
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#F6F8F7]/70 dark:bg-[#141A18]/70 border site-hairline p-4 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                {allSlips.length > 0
+                  ? `Bạn đang có ${allSlips.length} mảnh ghi chú biết ơn. Bấm rút ngẫu nhiên để đọc lại một kỷ niệm đẹp.`
+                  : 'Hũ ghi chú đang chờ mảnh giấy đầu tiên của bạn hôm nay.'}
+              </div>
+            )}
           </div>
         </div>
       </div>

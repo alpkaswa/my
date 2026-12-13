@@ -60,7 +60,8 @@ export type PageId =
   | 'account'
   | 'admin'
   | 'forgot-password'
-  | 'sanctuary3d';
+  | 'sanctuary3d'
+  | 'weather';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -297,6 +298,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const [readingPrefs, setReadingPrefs] = useState<ReadingPreferences>(() =>
     getStoredGuestReadingPrefs()
@@ -441,13 +456,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const presetIsDark = Boolean(THEME_PRESETS[appearance.preset]?.isDark);
   const activeTheme: 'light' | 'dark' = user
     ? user.theme
-    : guestThemeOverride ?? (THEME_PRESETS[appearance.preset]?.isDark ? 'dark' : 'light');
+    : guestThemeOverride ?? (presetIsDark || systemPrefersDark ? 'dark' : 'light');
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', activeTheme === 'dark');
-  }, [activeTheme]);
+    const root = document.documentElement;
+    const isDark = activeTheme === 'dark';
+    root.classList.toggle('dark', isDark);
+    root.style.colorScheme = activeTheme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#111615' : '#4C7E6D');
+    }
+    try {
+      if (user || guestThemeOverride) {
+        localStorage.setItem(LOCAL_THEME_KEY, activeTheme);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeTheme, guestThemeOverride, user]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -458,7 +488,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "'Be Vietnam Pro', system-ui, sans-serif";
     root.style.setProperty('--site-font-body', defaultFontCss);
 
-    if (activeTheme === 'light') {
+    if (activeTheme === 'light' && !presetIsDark) {
       root.style.setProperty('--bg-canvas', appearance.bgColor || '#F6F8F7');
       root.style.setProperty('--bg-surface', appearance.cardColor || '#FFFFFF');
       root.style.setProperty(
@@ -469,6 +499,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       root.style.setProperty('--btn-bg', appearance.buttonColor || '#4C7E6D');
       root.style.setProperty('--accent-sage-deep', appearance.primaryColor || '#4C7E6D');
       root.style.setProperty('--border-hairline', appearance.borderColor || '#DCE4DF');
+    } else if (activeTheme === 'dark' && presetIsDark) {
+      root.style.setProperty('--bg-canvas', appearance.bgColor || '#111615');
+      root.style.setProperty('--bg-surface', appearance.cardColor || '#19201E');
+      root.style.setProperty(
+        '--bg-muted',
+        'color-mix(in srgb, var(--bg-canvas) 88%, var(--accent-sage-deep) 12%)'
+      );
+      root.style.setProperty('--text-primary', appearance.textColor || '#EEF3F0');
+      root.style.setProperty('--btn-bg', appearance.buttonColor || '#427362');
+      root.style.setProperty('--accent-sage-deep', appearance.primaryColor || '#62B89A');
+      root.style.setProperty('--border-hairline', appearance.borderColor || '#2B3632');
     } else {
       root.style.removeProperty('--bg-canvas');
       root.style.removeProperty('--bg-surface');
@@ -478,7 +519,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       root.style.removeProperty('--accent-sage-deep');
       root.style.removeProperty('--border-hairline');
     }
-  }, [activeTheme, appearance]);
+  }, [activeTheme, appearance, presetIsDark]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -647,10 +688,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
-  // Firebase Auth listener
+  // Firebase Auth listener (with safety timeout so initial screen never stays blocked)
   useEffect(() => {
     let active = true;
+    const safetyTimer = window.setTimeout(() => {
+      if (active) setAuthLoading(false);
+    }, 5000);
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      window.clearTimeout(safetyTimer);
       if (!active) return;
       if (!fbUser) {
         setUser(null);
@@ -687,6 +733,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      window.clearTimeout(safetyTimer);
       unsub();
     };
   }, [showToast]);
@@ -754,14 +801,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     let unsub: (() => void) | null = null;
     let retryTimer: number | null = null;
-    let retryDelay = 1500;
+    let retryDelay = 4000;
 
     const attach = () => {
       if (!active) return;
       unsub?.();
       unsub = subscribePublicFeedSignal(
         () => {
-          retryDelay = 1500;
+          retryDelay = 4000;
           setCommunityVersion((v) => v + 1);
           setProfileVersion((v) => v + 1);
         },
@@ -769,7 +816,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!active) return;
           if (retryTimer !== null) window.clearTimeout(retryTimer);
           const delay = retryDelay;
-          retryDelay = Math.min(8000, Math.round(retryDelay * 1.6));
+          retryDelay = Math.min(15000, Math.round(retryDelay * 1.6));
           retryTimer = window.setTimeout(() => {
             if (!active) return;
             attach();
@@ -794,42 +841,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProfileVersion((v) => v + 1);
   }, []);
 
-  // Real-time Firestore listeners for the signed-in user's own diary entries & Admin sync signals
+  // Real-time Firestore listener for the signed-in user's own diary entries
   useEffect(() => {
     if (authLoading || !user?.id) return;
 
-    const unsubs: (() => void)[] = [];
-
-    unsubs.push(
-      subscribeMyDiarySignal(
-        user.id,
-        () => {
-          setCommunityVersion((v) => v + 1);
-        },
-        () => {
-          // Ignore transient listener error on user diary entries
-        }
-      )
+    const unsub = subscribeMyDiarySignal(
+      user.id,
+      () => {
+        setCommunityVersion((v) => v + 1);
+      },
+      () => {
+        // Ignore transient listener error on user diary entries
+      }
     );
 
-    if (user.role === 'admin') {
-      unsubs.push(
-        subscribeAdminDiarySignal(
-          () => {
-            setCommunityVersion((v) => v + 1);
-            setProfileVersion((v) => v + 1);
-          },
-          () => {
-            // Ignore transient listener error on admin signal
-          }
-        )
-      );
-    }
+    return () => {
+      unsub();
+    };
+  }, [authLoading, user?.id]);
+
+  // Attach heavy admin collection listeners only while viewing the Admin page
+  useEffect(() => {
+    if (authLoading || !user?.id || user.role !== 'admin' || currentPage !== 'admin') return;
+
+    const unsub = subscribeAdminDiarySignal(
+      () => {
+        setCommunityVersion((v) => v + 1);
+        setProfileVersion((v) => v + 1);
+      },
+      () => {
+        // Ignore transient listener error on admin signal
+      }
+    );
 
     return () => {
-      unsubs.forEach((fn) => fn());
+      unsub();
     };
-  }, [authLoading, user?.id, user?.role]);
+  }, [authLoading, currentPage, user?.id, user?.role]);
 
   // Real-time Firestore listener for authenticated user notifications (only after auth resolved)
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
@@ -1282,6 +1330,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateUserState = useCallback((next: UserProfile) => {
     setUser(next);
     setReadingPrefs(next.readingPrefs);
+    setProfileVersion((v) => v + 1);
+    setCommunityVersion((v) => v + 1);
   }, []);
 
   const toggleTheme = useCallback(async () => {
@@ -1297,6 +1347,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     const nextTheme = user.theme === 'dark' ? 'light' : 'dark';
     setUser({ ...user, theme: nextTheme });
+    setGuestThemeOverride(nextTheme);
+    try {
+      localStorage.setItem(LOCAL_THEME_KEY, nextTheme);
+    } catch {
+      // ignore
+    }
     try {
       const updated = await updateMyProfile(user.id, { theme: nextTheme });
       setUser(updated);
@@ -1837,7 +1893,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       {!isOnline && (
         <div
           role="status"
-          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#18221E] text-[#F6F8F7] text-xs font-medium shadow-lg flex items-center gap-2 max-w-[calc(100vw-2rem)] text-center"
+          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#18221E] dark:bg-[#19201E] border border-transparent dark:border-[#2B3632] text-[#F6F8F7] text-xs font-medium shadow-lg flex items-center gap-2 max-w-[calc(100vw-2rem)] text-center"
         >
           <WifiOff className="w-3.5 h-3.5 text-[#E58E87] shrink-0" />
           <span>Mất kết nối mạng — dữ liệu sẽ tự đồng bộ khi có mạng trở lại.</span>

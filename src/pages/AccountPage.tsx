@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   Bell,
   ExternalLink,
+  Mic,
+  Smartphone,
 } from 'lucide-react';
 import { deleteUser, reauthenticateWithPopup } from 'firebase/auth';
 import { useApp } from '../contexts/AppContext';
@@ -26,6 +28,7 @@ import {
 } from '../lib/firebaseService';
 import type { DiaryEntry } from '../shared/moods';
 import { UserAvatar } from '../components/AuthMedia';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 export function AccountPage() {
   const {
@@ -53,11 +56,11 @@ export function AccountPage() {
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       setDisplayName(user.displayName);
       setBio(user.bio || '');
     }
-  }, [user]);
+  }, [user?.id, user?.displayName, user?.bio]);
 
   if (!user) return null;
 
@@ -161,6 +164,9 @@ export function AccountPage() {
         : Array.isArray(parsed.entries)
           ? parsed.entries
           : [];
+      if (items.length === 0) {
+        throw new Error('Tệp sao lưu không chứa bài nhật ký nào.');
+      }
       const res = await restoreMyDiaryEntries(user, items);
       if (res.importedCount > 0) {
         bumpCommunityVersion();
@@ -238,6 +244,15 @@ export function AccountPage() {
           >
             <UserIcon className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>Trang cá nhân</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('voice')}
+            className="px-3.5 py-2.5 min-h-[42px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Mic className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+            <span>Nhật ký giọng nói</span>
           </button>
 
           <button
@@ -392,7 +407,7 @@ export function AccountPage() {
               className={`p-4 rounded-2xl border text-left transition-all ${
                 user.theme === 'light'
                   ? 'border-[#4C7E6D] bg-[#EAF2EE]/75 ring-1 ring-[#4C7E6D]/25'
-                  : 'border-[#2B3632] bg-[#111615] opacity-75 hover:opacity-100'
+                  : 'border-[#2B3632] bg-[#111615] opacity-80 hover:opacity-100 hover:border-[#62B89A]/50'
               }`}
             >
               <Sun className="w-5 h-5 text-[#D9822B] mb-2" />
@@ -406,7 +421,7 @@ export function AccountPage() {
               className={`p-4 rounded-2xl border text-left transition-all ${
                 user.theme === 'dark'
                   ? 'border-[#62B89A] bg-[#1D2C27] ring-1 ring-[#62B89A]/25'
-                  : 'border-[#DCE4DF] bg-[#F6F8F7] opacity-75 hover:opacity-100'
+                  : 'border-[#DCE4DF] bg-[#F6F8F7] opacity-80 hover:opacity-100 hover:border-[#4C7E6D]/50'
               }`}
             >
               <Moon className="w-5 h-5 text-[#62B89A] mb-2" />
@@ -579,6 +594,24 @@ export function AccountPage() {
             <Upload className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>{restoring ? 'Đang khôi phục...' : 'Khôi phục từ bản sao lưu'}</span>
           </button>
+        </div>
+      </section>
+
+      {/* Installable PWA App */}
+      <section className="site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-[#4C7E6D] dark:text-[#62B89A]" />
+            <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+              Cài đặt như ứng dụng (PWA)
+            </h2>
+          </div>
+          <p className="text-sm text-[#52605A] dark:text-[#9EB0A8] max-w-xl">
+            Ghim Góc Riêng ra màn hình chính điện thoại hoặc máy tính để mở nhanh không cần thanh trình duyệt và đọc lại các trang đã lưu đệm khi mạng yếu.
+          </p>
+        </div>
+        <div className="shrink-0">
+          <PWAInstallButton variant="card" />
         </div>
       </section>
 

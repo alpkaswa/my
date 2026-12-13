@@ -3,6 +3,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --bg-canvas: #F6F8F7;
     --bg-surface: #FFFFFF;
     --bg-muted: #EBF0ED;
@@ -21,6 +22,7 @@
   }
 
   .dark {
+    color-scheme: dark;
     --bg-canvas: #111615;
     --bg-surface: #19201E;
     --bg-muted: #222B28;
@@ -94,13 +96,22 @@
 .site-card {
   background-color: var(--bg-surface);
   border-color: var(--border-hairline);
-  transition: border-color 0.16s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    background-color 0.22s ease,
+    border-color 0.2s ease,
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .site-paper-sheet {
   background-color: color-mix(in srgb, var(--bg-surface) 97%, transparent);
   border-color: var(--border-hairline);
   box-shadow: 0 1px 2px rgba(18, 34, 28, 0.03), 0 8px 24px rgba(18, 34, 28, 0.025);
+  transition:
+    background-color 0.22s ease,
+    border-color 0.2s ease,
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dark .site-paper-sheet {
@@ -114,21 +125,26 @@
 }
 
 .site-card-hover {
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.16s ease;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    background-color 0.22s ease;
+  will-change: transform;
 }
 
 .site-card-hover:active {
-  transform: scale(0.994);
+  transform: scale(0.992);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .site-card-hover:hover {
-    transform: translateY(-1.5px);
-    box-shadow: 0 8px 24px rgba(18, 34, 28, 0.06);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 28px rgba(18, 34, 28, 0.065);
   }
 
   .dark .site-card-hover:hover {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
   }
 }
 
@@ -181,17 +197,76 @@
   background: rgba(76, 126, 109, 0.55);
 }
 
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(158, 176, 168, 0.28);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(98, 184, 154, 0.52);
+}
+
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: pageEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .site-card,
+  .site-paper-sheet,
+  .site-card-hover,
+  .site-btn-primary {
+    transition: opacity 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
   }
 
   .site-card-hover:hover,
   .site-card-hover:active,
   .site-btn-primary:active:not(:disabled) {
-    transform: none !important;
+    transform: none;
+  }
+}
+
+@media print {
+  header,
+  nav,
+  footer,
+  .memories-screen-chrome,
+  .memories-print-actions {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #18221e !important;
+  }
+
+  .memories-print-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .memories-print-sheet {
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #18221e !important;
+    padding: 0 !important;
   }
 }

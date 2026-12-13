@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Save,
   ImagePlus,
@@ -101,6 +102,7 @@ export function DiaryEditorPage() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const hydratedRef = useRef(false);
   const diaryPrefillRef = useRef(diaryPrefill);
   diaryPrefillRef.current = diaryPrefill;
@@ -235,19 +237,26 @@ export function DiaryEditorPage() {
   }, [prefillDate, editEntryId, loading, setPrefillDate]);
 
   useEffect(() => {
-    if (!zenMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!loading && !saving) {
+          formRef.current?.requestSubmit();
+        }
+        return;
+      }
+      if (e.key === 'Escape' && zenMode) {
         setZenMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [zenMode]);
+  }, [loading, saving, zenMode]);
 
   // Debounced auto-save draft to Firestore (1.2s)
+  const userId = user?.id;
   useEffect(() => {
-    if (!hydratedRef.current || loading || !user) return;
+    if (!hydratedRef.current || loading || !userId) return;
     const hasContent =
       title.trim().length > 0 ||
       content.trim().length > 0 ||
@@ -258,7 +267,7 @@ export function DiaryEditorPage() {
 
     const timer = setTimeout(async () => {
       try {
-        const res = await saveCurrentDraft(user.id, {
+        const res = await saveCurrentDraft(userId, {
           editingEntryId: editEntryId,
           title,
           content,
@@ -281,7 +290,7 @@ export function DiaryEditorPage() {
     }, 1200);
 
     return () => clearTimeout(timer);
-  }, [title, content, entryDate, moods, tags, images, visibility, editEntryId, loading, user]);
+  }, [title, content, entryDate, moods, tags, images, visibility, editEntryId, loading, userId]);
 
   const toggleMood = (id: MoodId) => {
     setMoods((prev) => {
@@ -456,6 +465,7 @@ export function DiaryEditorPage() {
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
       {/* Main Spacious Manuscript Editor */}
       <form
+        ref={formRef}
         onSubmit={handleSaveEntry}
         className={`${
           zenMode ? 'lg:col-span-12 max-w-3xl mx-auto w-full' : 'lg:col-span-8'
@@ -565,18 +575,25 @@ export function DiaryEditorPage() {
                     setVisibility(opt.id);
                     if (opt.id === 'public') setRestoredDraftVis(null);
                   }}
-                  className={`px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                  className={`relative px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                     selected
-                      ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                      ? 'text-[#18221E] dark:text-[#EEF3F0]'
                       : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                   }`}
                 >
+                  {selected && (
+                    <motion.span
+                      layoutId="diary-visibility-pill"
+                      transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
+                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#222B28] shadow-xs"
+                    />
+                  )}
                   <Icon
-                    className={`w-3.5 h-3.5 ${
+                    className={`relative z-10 w-3.5 h-3.5 ${
                       selected ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''
                     }`}
                   />
-                  <span>{opt.label}</span>
+                  <span className="relative z-10">{opt.label}</span>
                 </button>
               );
             })}
@@ -617,45 +634,55 @@ export function DiaryEditorPage() {
             className="w-full font-serif-display text-2xl sm:text-3xl font-medium bg-transparent border-0 border-b border-transparent focus:border-[#DCE4DF] dark:focus:border-[#2B3632] pb-2 text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#86948E] focus:outline-none"
           />
 
-          {!editEntryId && !content.trim() && showPrompts && (
-            <div className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
-                  Gợi mở nhẹ để bắt đầu viết
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowPrompts(false)}
-                  className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] hover:underline"
-                >
-                  Ẩn gợi ý
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {DIARY_WRITING_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt.title}
-                    type="button"
-                    onClick={() => {
-                      if (!title.trim()) setTitle(prompt.title);
-                      setContent(prompt.starter);
-                      requestAnimationFrame(() => {
-                        const el = contentTextareaRef.current;
-                        if (el) {
-                          el.focus();
-                          const len = prompt.starter.length;
-                          el.setSelectionRange(len, len);
-                        }
-                      });
-                    }}
-                    className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white dark:bg-[#19201E] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] hover:border-[#4C7E6D] dark:hover:border-[#62B89A] transition-colors text-left"
-                  >
-                    {prompt.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {!editEntryId && !content.trim() && showPrompts && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                      Gợi mở nhẹ để bắt đầu viết
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowPrompts(false)}
+                      className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] hover:underline"
+                    >
+                      Ẩn gợi ý
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DIARY_WRITING_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt.title}
+                        type="button"
+                        onClick={() => {
+                          if (!title.trim()) setTitle(prompt.title);
+                          setContent(prompt.starter);
+                          requestAnimationFrame(() => {
+                            const el = contentTextareaRef.current;
+                            if (el) {
+                              el.focus();
+                              const len = prompt.starter.length;
+                              el.setSelectionRange(len, len);
+                            }
+                          });
+                        }}
+                        className="px-3 py-1.5 min-h-[34px] rounded-lg bg-white dark:bg-[#19201E] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] hover:border-[#4C7E6D] dark:hover:border-[#62B89A] transition-colors text-left"
+                      >
+                        {prompt.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <textarea
             ref={contentTextareaRef}
@@ -732,30 +759,43 @@ export function DiaryEditorPage() {
             )}
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full sm:w-auto justify-center px-6 py-2.5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-60"
-          >
-            <Save className="w-4 h-4" />
-            <span>
-              {saving
-                ? 'Đang lưu...'
-                : editEntryId
-                  ? 'Cập nhật bài viết'
-                  : visibility === 'public'
-                    ? 'Đăng bài công khai'
-                    : visibility === 'draft'
-                      ? 'Lưu bản nháp'
-                      : 'Lưu nhật ký riêng tư'}
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            <span className="hidden lg:inline text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+              Ctrl+S lưu nhanh
             </span>
-          </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full sm:w-auto justify-center px-6 py-2.5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              <span>
+                {saving
+                  ? 'Đang lưu...'
+                  : editEntryId
+                    ? 'Cập nhật bài viết'
+                    : visibility === 'public'
+                      ? 'Đăng bài công khai'
+                      : visibility === 'draft'
+                        ? 'Lưu bản nháp'
+                        : 'Lưu nhật ký riêng tư'}
+              </span>
+            </button>
+          </div>
         </div>
       </form>
 
       {/* Right Column: Mood Picker, Tags & Quick Switch */}
+      <AnimatePresence initial={false}>
       {!zenMode && (
-      <aside className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5 sm:gap-6">
+      <motion.aside
+        key="diary-sidebar"
+        initial={{ opacity: 0, x: 10 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 10, transition: { duration: 0.12 } }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5 sm:gap-6"
+      >
         {/* Multi-select Mood Selector */}
         <section className="site-paper-sheet rounded-2xl border p-5 sm:p-6">
           <h2 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -914,8 +954,9 @@ export function DiaryEditorPage() {
             </ul>
           </section>
         )}
-      </aside>
+      </motion.aside>
       )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -726,6 +726,7 @@ export async function deleteMyAccountAndData(user: UserProfile): Promise<void> {
     await deleteDoc(n.ref).catch(() => {});
   }
 
+  await deleteDoc(doc(db, 'userPresence', uid)).catch(() => {});
   await deleteDoc(doc(db, 'publicProfiles', uid)).catch(() => {});
   await deleteDoc(doc(db, 'users', uid));
 }
@@ -899,7 +900,7 @@ export function subscribePublicFeedSignal(
     collection(db, 'diaryEntries'),
     where('visibility', '==', 'public'),
     where('hiddenByAdmin', '==', false),
-    limit(1000)
+    limit(200)
   );
   return onSnapshot(
     q,
@@ -923,7 +924,7 @@ export function subscribeMyDiarySignal(
   const q = query(
     collection(db, 'diaryEntries'),
     where('userId', '==', uid),
-    limit(500)
+    limit(200)
   );
   return onSnapshot(
     q,
@@ -1287,24 +1288,51 @@ export async function fetchCommunityPostDetail(
 
   const [post] = await hydrateCommunityPosts([{ id: entrySnap.id, data }], viewerId);
 
-  const commentsQuery = isViewerAdmin
-    ? query(
-        collection(db, 'diaryEntries', entryId, 'comments'),
-        where('isPostPublic', '==', true),
-        limit(200)
-      )
-    : query(
-        collection(db, 'diaryEntries', entryId, 'comments'),
-        where('isPostPublic', '==', true),
-        where('isHidden', '==', false),
-        limit(200)
+  let commentSnapDocs;
+  try {
+    const commentsQuery = isViewerAdmin
+      ? query(
+          collection(db, 'diaryEntries', entryId, 'comments'),
+          where('isPostPublic', '==', true),
+          limit(200)
+        )
+      : query(
+          collection(db, 'diaryEntries', entryId, 'comments'),
+          where('isPostPublic', '==', true),
+          where('isHidden', '==', false),
+          limit(200)
+        );
+    const commentsSnap = await getDocs(commentsQuery);
+    commentSnapDocs = commentsSnap.docs;
+  } catch (err) {
+    // Fallback 1: if client thought viewer was admin (e.g. role vs admins doc mismatch), retry with public query
+    if (isViewerAdmin) {
+      const publicSnap = await getDocs(
+        query(
+          collection(db, 'diaryEntries', entryId, 'comments'),
+          where('isPostPublic', '==', true),
+          where('isHidden', '==', false),
+          limit(200)
+        )
       );
+      commentSnapDocs = publicSnap.docs;
+    } else if (isOwner) {
+      // Fallback 2: post owner can list their entry's comments directly without compound filters
+      const ownerSnap = await getDocs(
+        query(collection(db, 'diaryEntries', entryId, 'comments'), limit(200))
+      );
+      commentSnapDocs = ownerSnap.docs;
+    } else {
+      throw err;
+    }
+  }
 
-  const commentsSnap = await getDocs(commentsQuery);
-  const commentDocs = commentsSnap.docs.map((d) => ({
-    id: d.id,
-    data: d.data() as Record<string, unknown>,
-  }));
+  const commentDocs = commentSnapDocs
+    .map((d) => ({
+      id: d.id,
+      data: d.data() as Record<string, unknown>,
+    }))
+    .filter((c) => isViewerAdmin || c.data.isHidden !== true);
 
   const commentProfiles = await loadPublicProfilesMap(
     commentDocs.map((c) => String(c.data.userId || ''))
@@ -2997,9 +3025,13 @@ export async function adminSetUserStatus(
   targetUserId: string,
   status: 'active' | 'locked'
 ): Promise<void> {
+  const publicRef = doc(db, 'publicProfiles', targetUserId);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
   const batch = writeBatch(db);
   batch.update(doc(db, 'users', targetUserId), { status, updatedAt: serverTimestamp() });
-  batch.update(doc(db, 'publicProfiles', targetUserId), { status, updatedAt: serverTimestamp() });
+  if (publicSnap?.exists()) {
+    batch.update(publicRef, { status, updatedAt: serverTimestamp() });
+  }
   await batch.commit();
   await createAuditLog(
     admin,
@@ -3024,9 +3056,13 @@ export async function adminSetUserRole(
   } else {
     await deleteDoc(doc(db, 'admins', targetUserId));
   }
+  const publicRef = doc(db, 'publicProfiles', targetUserId);
+  const publicSnap = await getDoc(publicRef).catch(() => null);
   const batch = writeBatch(db);
   batch.update(doc(db, 'users', targetUserId), { role, updatedAt: serverTimestamp() });
-  batch.update(doc(db, 'publicProfiles', targetUserId), { role, updatedAt: serverTimestamp() });
+  if (publicSnap?.exists()) {
+    batch.update(publicRef, { role, updatedAt: serverTimestamp() });
+  }
   await batch.commit();
   await createAuditLog(
     admin,
@@ -3144,9 +3180,10 @@ export async function fetchAdminModerationData(
   }
 
   // Load comments directly from public post subcollections (avoids unindexed collectionGroup failures)
-  const postsWithComments = allPosts
-    .filter((p) => p.visibility === 'public' && ((p.commentsCount ?? 0) > 0))
-    .slice(0, 40);
+  const publicPosts = allPosts.filter((p) => p.visibility === 'public');
+  const postsWithCount = publicPosts.filter((p) => (p.commentsCount ?? 0) > 0);
+  const remainingRecentPosts = publicPosts.filter((p) => (p.commentsCount ?? 0) <= 0);
+  const postsWithComments = [...postsWithCount, ...remainingRecentPosts].slice(0, 40);
 
   const comments: AdminCommentRow[] = [];
   if (postsWithComments.length > 0) {

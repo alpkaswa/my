@@ -67,6 +67,12 @@ const PAGE_SEO_META: Record<PageId, PageSeoMeta> = {
     description: 'Hướng dẫn khôi phục quyền truy cập tài khoản Góc Riêng.',
     robots: 'noindex, nofollow',
   },
+  weather: {
+    title: (siteName) => `AI Dự báo thời tiết – ${siteName}`,
+    description:
+      'Xem thời tiết thời gian thực, dự báo 24 giờ và 7 ngày cùng lời khuyên và gợi ý viết nhật ký từ AI.',
+    robots: 'index, follow',
+  },
 };
 
 function upsertMetaTag(attr: 'name' | 'property', key: string, content: string): void {

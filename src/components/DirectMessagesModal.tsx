@@ -229,6 +229,15 @@ export function DirectMessagesModal() {
     };
   }, [activeConvExists, activeConversationId, convDocReady, messagesOpen, showToast]);
 
+  // Clear reply banner if the target message gets recalled
+  useEffect(() => {
+    if (!replyingTo) return;
+    const latest = messages.find((m) => m.id === replyingTo.id);
+    if (latest?.isRecalled) {
+      setReplyingTo(null);
+    }
+  }, [messages, replyingTo]);
+
   // Automatically mark conversation read while open
   useEffect(() => {
     if (!messagesOpen || !activeConversationId || !activeConvDoc || !user?.id) return;
@@ -650,7 +659,7 @@ export function DirectMessagesModal() {
                               }`}
                             >
                               {isMine && !msg.isRecalled && (
-                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                                <div className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity shrink-0">
                                   <button
                                     type="button"
                                     disabled={recallingId === msg.id}
@@ -719,7 +728,7 @@ export function DirectMessagesModal() {
                                   }}
                                   title="Trả lời"
                                   aria-label="Trả lời tin nhắn"
-                                  className="p-1.5 rounded-lg text-[#6E7D76] opacity-0 group-hover:opacity-100 focus-within:opacity-100 hover:text-[#4C7E6D] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-all shrink-0"
+                                  className="p-1.5 rounded-lg text-[#6E7D76] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 hover:text-[#4C7E6D] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-all shrink-0"
                                 >
                                   <Reply className="w-3.5 h-3.5" />
                                 </button>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   PenLine,
   Mic,
@@ -13,6 +14,8 @@ import {
   MessageCircle,
   Box,
   Shuffle,
+  CloudSun,
+  Calendar,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatVietnameseDateFull } from '../lib/api';
@@ -31,6 +34,7 @@ import { PublicMediaImage, StaticEditorialImage, UserAvatar } from '../component
 import { ChillGallerySection } from '../components/ChillGallerySection';
 import { MindfulRitualsSection } from '../components/MindfulRitualsSection';
 import { RefreshButton } from '../components/RefreshButton';
+import { HomeWeatherPreviewCard } from '../components/HomeWeatherPreviewCard';
 
 function getCalmSalutation(hour: number): string {
   if (hour >= 5 && hour < 11) return 'Chào buổi sáng';
@@ -187,6 +191,32 @@ export function HomePage() {
 
   const latestEntries = cleanRecentEntries.slice(0, 3);
 
+  const throwbackInfo = useMemo(() => {
+    if (cleanRecentEntries.length === 0) return null;
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayMmDd = todayIso.slice(5);
+    const exact = cleanRecentEntries.find(
+      (e) => e.entryDate.slice(5) === todayMmDd && e.entryDate !== todayIso
+    );
+    if (exact) {
+      return { entry: exact, isExactAnniversary: true };
+    }
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    const cutoffIso = `${sevenDaysAgo.getFullYear()}-${String(sevenDaysAgo.getMonth() + 1).padStart(2, '0')}-${String(sevenDaysAgo.getDate()).padStart(2, '0')}`;
+    const olderFavorite = cleanRecentEntries.find(
+      (e) => e.isFavorite && e.entryDate <= cutoffIso
+    );
+    if (olderFavorite) {
+      return { entry: olderFavorite, isExactAnniversary: false };
+    }
+    const olderEntry = cleanRecentEntries.find((e) => e.entryDate <= cutoffIso);
+    if (olderEntry) {
+      return { entry: olderEntry, isExactAnniversary: false };
+    }
+    return null;
+  }, [cleanRecentEntries, now]);
+
   return (
     <div className="space-y-10 sm:space-y-12 relative">
       {/* Editorial Hero Split */}
@@ -225,20 +255,30 @@ export function HomePage() {
 
             {/* Unboxed Hairline Pull Quote */}
             <blockquote className="mt-7 py-4 border-y site-hairline max-w-xl">
-              <p className="font-serif-display italic text-base sm:text-lg leading-relaxed text-[#18221E] dark:text-[#EEF3F0]">
-                “{quote.text}”
-              </p>
-              <footer className="mt-2 flex items-center justify-between gap-3 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
-                <span>{quote.author}</span>
-                <button
-                  type="button"
-                  onClick={() => setQuoteShift((s) => s + 1)}
-                  className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={quote.text}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -3, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <Shuffle className="w-3 h-3" />
-                  <span>Đổi câu khác</span>
-                </button>
-              </footer>
+                  <p className="font-serif-display italic text-base sm:text-lg leading-relaxed text-[#18221E] dark:text-[#EEF3F0]">
+                    “{quote.text}”
+                  </p>
+                  <footer className="mt-2 flex items-center justify-between gap-3 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                    <span>{quote.author}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQuoteShift((s) => s + 1)}
+                      className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
+                    >
+                      <Shuffle className="w-3 h-3" />
+                      <span>Đổi câu khác</span>
+                    </button>
+                  </footer>
+                </motion.div>
+              </AnimatePresence>
             </blockquote>
           </div>
 
@@ -287,6 +327,15 @@ export function HomePage() {
             >
               <Box className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
               <span>Không gian 3D</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('weather')}
+              className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
+            >
+              <CloudSun className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+              <span>Thời tiết AI</span>
             </button>
           </div>
         </div>
@@ -358,6 +407,9 @@ export function HomePage() {
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
           </div>
+
+          {/* Compact AI Weather Preview */}
+          <HomeWeatherPreviewCard />
         </div>
       </section>
 
@@ -440,7 +492,7 @@ export function HomePage() {
                 <article
                   key={post.id}
                   onClick={() => openCommunityPost(post.id)}
-                  className="group cursor-pointer py-5 first:pt-0 last:pb-0 md:py-0 md:px-6 md:first:pl-0 md:last:pr-0 flex flex-col justify-between gap-4 rounded-xl transition-colors"
+                  className="group cursor-pointer py-5 first:pt-0 last:pb-0 md:py-0 md:px-6 md:first:pl-0 md:last:pr-0 flex flex-col justify-between gap-4 rounded-xl transition-all duration-200 hover:bg-[#EBF0ED]/35 dark:hover:bg-[#1E2724]/45"
                 >
                   <div>
                     <div className="flex items-center gap-2 text-xs text-[#52605A] dark:text-[#9EB0A8]">
@@ -689,6 +741,39 @@ export function HomePage() {
                     </article>
                   );
                 })}
+              </div>
+            )}
+
+            {throwbackInfo && (
+              <div className="mt-6 rounded-2xl border border-[#C5DDD3] dark:border-[#2E4A3F] bg-[#EAF2EE]/65 dark:bg-[#192621] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {throwbackInfo.isExactAnniversary
+                        ? 'Ngày này trước đây'
+                        : 'Gợi nhớ từ ngăn kéo kỷ niệm'}
+                      {' · '}
+                      {formatVietnameseDateFull(throwbackInfo.entry.entryDate)}
+                    </span>
+                  </p>
+                  <h3 className="font-serif-display text-base sm:text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] truncate">
+                    {throwbackInfo.entry.title || 'Trang nhật ký không tiêu đề'}
+                  </h3>
+                  <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] line-clamp-2">
+                    {throwbackInfo.entry.visibility === 'private'
+                      ? 'Trang nhật ký riêng tư — mở lại để đọc và chiêm nghiệm.'
+                      : throwbackInfo.entry.content}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('memories')}
+                  className="self-start sm:self-center px-3.5 py-2 min-h-[38px] rounded-xl border border-[#B5C6BD] dark:border-[#355347] bg-white/80 dark:bg-[#141C1A] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-white dark:hover:bg-[#1E2A26] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <span>Đọc lại kỷ niệm</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                </button>
               </div>
             )}
           </div>

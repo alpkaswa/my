@@ -15,21 +15,30 @@ import {
   AlertCircle,
   MessageSquare,
   Users,
+  Send,
+  Trash2,
+  Bookmark,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatVietnameseDateFull } from '../lib/api';
 import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import {
+  addPostComment,
+  deletePostComment,
   fetchCommunityPostDetail,
   fetchProfileConnections,
   fetchPublicProfile,
+  toggleCommentLike,
   toggleFollowUser,
+  togglePostBookmark,
+  togglePostLike,
   updateMyProfile,
 } from '../lib/firebaseService';
 import {
   MOOD_MAP,
   type CommunityPost,
+  type PostComment,
   type PublicMemberSummary,
   type PublicProfileData,
 } from '../shared/moods';
@@ -54,12 +63,14 @@ export function ProfilePage() {
     openMessages,
     unreadMessageCount,
     showToast,
+    confirmAction,
   } = useApp();
 
   const targetId = profileUserId || user?.id || null;
 
   const [profile, setProfile] = useState<PublicProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
 
   const [editingBio, setEditingBio] = useState(false);
@@ -69,12 +80,18 @@ export function ProfilePage() {
 
   const [readingPost, setReadingPost] = useState<CommunityPost | null>(null);
   const [deletedReadingNotice, setDeletedReadingNotice] = useState<string | null>(null);
+  const [comments, setComments] = useState<PostComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentText, setCommentText] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
 
   const [connectionsKind, setConnectionsKind] = useState<'followers' | 'following' | null>(null);
   const [connectionsList, setConnectionsList] = useState<PublicMemberSummary[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(false);
 
   const profileReqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
   const editingBioRef = useRef(false);
   const readingPostIdRef = useRef<string | null>(null);
 
@@ -86,13 +103,23 @@ export function ProfilePage() {
     readingPostIdRef.current = readingPost?.id ?? null;
   }, [readingPost?.id]);
 
+  const closeReadingModal = useCallback(() => {
+    readingPostIdRef.current = null;
+    detailReqSeqRef.current += 1;
+    setReadingPost(null);
+    setDeletedReadingNotice(null);
+    setComments([]);
+    setCommentsError(null);
+    setLoadingComments(false);
+    setCommentText('');
+  }, []);
+
   useEffect(() => {
     setConnectionsKind(null);
     setConnectionsList([]);
-    setReadingPost(null);
-    setDeletedReadingNotice(null);
+    closeReadingModal();
     setEditingBio(false);
-  }, [targetId]);
+  }, [closeReadingModal, targetId]);
 
   useBodyScrollLock(Boolean(readingPost || connectionsKind));
 
@@ -103,8 +130,7 @@ export function ProfilePage() {
         if (connectionsKind) {
           setConnectionsKind(null);
         } else {
-          setReadingPost(null);
-          setDeletedReadingNotice(null);
+          closeReadingModal();
         }
       }
     };
@@ -112,22 +138,28 @@ export function ProfilePage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [connectionsKind, readingPost]);
+  }, [closeReadingModal, connectionsKind, readingPost]);
 
   const hasCustomBg = appearance.useSharedBg && appearance.homeBgType !== 'default';
 
   const loadProfile = useCallback(
     async (silent = false, options?: { throwOnError?: boolean }) => {
       if (!targetId) {
+        setProfile(null);
+        setLoadError(null);
         setLoading(false);
         return;
       }
       const reqSeq = ++profileReqSeqRef.current;
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const fetched = await fetchPublicProfile(targetId, user?.id ?? null);
         if (reqSeq !== profileReqSeqRef.current) return;
         setProfile(fetched);
+        setLoadError(null);
         if (!editingBioRef.current) {
           setDraftName(fetched.displayName);
           setDraftBio(fetched.bio);
@@ -138,44 +170,67 @@ export function ProfilePage() {
           if (freshPost) {
             setDeletedReadingNotice(null);
             setReadingPost(freshPost);
+            const dSeq = detailReqSeqRef.current;
+            fetchCommunityPostDetail(openId, user?.id ?? null, user?.role === 'admin')
+              .then((res) => {
+                if (readingPostIdRef.current === openId && detailReqSeqRef.current === dSeq) {
+                  setReadingPost(res.post);
+                  setComments(res.comments);
+                  setCommentsError(null);
+                }
+              })
+              .catch(() => {
+                // Keep existing post & comments on silent profile refresh
+              });
           } else {
             setDeletedReadingNotice(
               'Bài viết này không còn tồn tại hoặc đã chuyển sang chế độ riêng tư.'
             );
+            setComments([]);
           }
         }
       } catch (err) {
         if (reqSeq !== profileReqSeqRef.current) return;
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải trang cá nhân.');
         if (options?.throwOnError) {
           throw err;
         }
         if (!silent) {
-          showToast(err instanceof Error ? err.message : 'Không thể tải trang cá nhân.', 'error');
+          setLoadError(msg);
+          showToast(msg, 'error');
           setProfile(null);
         }
       } finally {
         if (!silent && reqSeq === profileReqSeqRef.current) setLoading(false);
       }
     },
-    [showToast, targetId, user?.id]
+    [showToast, targetId, user?.id, user?.role]
   );
 
   const openProfilePost = async (post: CommunityPost) => {
+    const reqSeq = ++detailReqSeqRef.current;
+    readingPostIdRef.current = post.id;
     setDeletedReadingNotice(null);
+    setCommentsError(null);
     setReadingPost(post);
+    setLoadingComments(true);
+    setComments([]);
     try {
       const res = await fetchCommunityPostDetail(
         post.id,
         user?.id ?? null,
         user?.role === 'admin'
       );
-      if (readingPostIdRef.current === post.id) {
+      if (detailReqSeqRef.current === reqSeq && readingPostIdRef.current === post.id) {
         setDeletedReadingNotice(null);
+        setCommentsError(null);
         setReadingPost(res.post);
+        setComments(res.comments);
       }
     } catch (err) {
+      if (detailReqSeqRef.current !== reqSeq || readingPostIdRef.current !== post.id) return;
       const msg = err instanceof Error ? err.message : '';
-      if (/không còn|đã được ẩn|permission|insufficient/i.test(msg)) {
+      if (/không còn tồn tại|không còn công khai|đã được ẩn/i.test(msg)) {
         setProfile((prev) =>
           prev
             ? {
@@ -185,11 +240,150 @@ export function ProfilePage() {
               }
             : prev
         );
-        if (readingPostIdRef.current === post.id) {
-          setDeletedReadingNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
-        }
+        setDeletedReadingNotice(msg || 'Bài viết này không còn tồn tại hoặc đã bị gỡ bỏ.');
+        setComments([]);
+      } else {
+        const friendly = getFriendlyFirebaseErrorMessage(err, 'Không thể tải bình luận của bài viết.');
+        setCommentsError(friendly);
+        showToast(friendly, 'error');
+      }
+    } finally {
+      if (detailReqSeqRef.current === reqSeq) {
+        setLoadingComments(false);
       }
     }
+  };
+
+  const handleToggleReadingLike = async (post: CommunityPost) => {
+    if (!user) {
+      openAuthModal('Đăng nhập để thích bài viết này.');
+      return;
+    }
+    try {
+      const res = await togglePostLike(post.id, user);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === post.id ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p
+              ),
+            }
+          : prev
+      );
+      setReadingPost((prev) =>
+        prev && prev.id === post.id
+          ? { ...prev, likedByMe: res.liked, likesCount: res.likesCount }
+          : prev
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể thả tim bài viết.', 'error');
+    }
+  };
+
+  const handleToggleReadingBookmark = async (post: CommunityPost) => {
+    if (!user) {
+      openAuthModal('Đăng nhập để lưu lại những bài viết bạn yêu thích.');
+      return;
+    }
+    try {
+      const res = await togglePostBookmark(post.id, user);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === post.id ? { ...p, bookmarkedByMe: res.bookmarked } : p
+              ),
+            }
+          : prev
+      );
+      setReadingPost((prev) =>
+        prev && prev.id === post.id ? { ...prev, bookmarkedByMe: res.bookmarked } : prev
+      );
+      showToast(
+        res.bookmarked ? 'Đã lưu bài viết vào danh sách yêu thích.' : 'Đã bỏ lưu bài viết.',
+        'info'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể lưu bài viết.', 'error');
+    }
+  };
+
+  const handleSendComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!readingPost) return;
+    if (!user) {
+      openAuthModal('Đăng nhập để gửi bình luận.');
+      return;
+    }
+    if (!commentText.trim()) return;
+    setSendingComment(true);
+    try {
+      const res = await addPostComment(readingPost.id, commentText.trim(), user);
+      setComments((prev) => [...prev, res.comment]);
+      setCommentText('');
+      setReadingPost((prev) => (prev ? { ...prev, commentsCount: res.commentsCount } : null));
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === readingPost.id ? { ...p, commentsCount: res.commentsCount } : p
+              ),
+            }
+          : prev
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể gửi bình luận.', 'error');
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  const handleToggleCommentLike = async (comment: PostComment) => {
+    if (!readingPost) return;
+    if (!user) {
+      openAuthModal('Đăng nhập để thích bình luận này.');
+      return;
+    }
+    try {
+      const res = await toggleCommentLike(readingPost.id, comment.id, user);
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === comment.id ? { ...c, likedByMe: res.liked, likesCount: res.likesCount } : c
+        )
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể thích bình luận.', 'error');
+    }
+  };
+
+  const handleDeleteComment = (comment: PostComment) => {
+    if (!readingPost) return;
+    const entryId = readingPost.id;
+    confirmAction({
+      title: 'Xóa bình luận này?',
+      description: 'Bình luận sẽ được gỡ bỏ khỏi bài viết.',
+      confirmLabel: 'Xóa bình luận',
+      dangerous: true,
+      onConfirm: async () => {
+        const res = await deletePostComment(entryId, comment.id);
+        setComments((prev) => prev.filter((c) => c.id !== comment.id));
+        setReadingPost((prev) => (prev ? { ...prev, commentsCount: res.commentsCount } : null));
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                posts: prev.posts.map((p) =>
+                  p.id === entryId ? { ...p, commentsCount: res.commentsCount } : p
+                ),
+              }
+            : prev
+        );
+        showToast('Đã xóa bình luận.', 'info');
+      },
+    });
   };
 
   const handleRefreshProfile = useCallback(async () => {
@@ -324,6 +518,63 @@ export function ProfilePage() {
   }
 
   if (!profile) {
+    if (!targetId && !user) {
+      return (
+        <div className="max-w-2xl mx-auto site-paper-sheet rounded-2xl border p-10 text-center space-y-4">
+          <h1 className="font-serif-display text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+            Đăng nhập để xem trang cá nhân của bạn
+          </h1>
+          <p className="text-sm text-[#52605A] dark:text-[#9EB0A8]">
+            Đăng nhập để quản lý hồ sơ tác giả, theo dõi bạn bè và lưu giữ các trang viết chia sẻ.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => openAuthModal('Đăng nhập để tạo và xem trang cá nhân của bạn.')}
+              className="px-5 py-2.5 rounded-xl site-btn-primary text-sm font-medium"
+            >
+              Đăng nhập ngay
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('community')}
+              className="px-5 py-2.5 rounded-xl border site-hairline text-sm font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+            >
+              Quay lại Cộng đồng
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (loadError) {
+      return (
+        <div className="max-w-2xl mx-auto site-paper-sheet rounded-2xl border p-10 text-center space-y-4">
+          <AlertCircle className="w-8 h-8 text-[#B55654] dark:text-[#E58E87] mx-auto" />
+          <h1 className="font-serif-display text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+            Không thể tải trang cá nhân
+          </h1>
+          <p className="text-sm text-[#B55654] dark:text-[#E58E87]">{loadError}</p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void loadProfile(false)}
+              className="px-5 py-2.5 rounded-xl site-btn-primary text-sm font-medium"
+            >
+              Thử tải lại
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('community')}
+              className="px-5 py-2.5 rounded-xl border site-hairline text-sm font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+            >
+              Quay lại Cộng đồng
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="max-w-2xl mx-auto site-paper-sheet rounded-2xl border p-10 text-center space-y-4">
         <h1 className="font-serif-display text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -673,10 +924,7 @@ export function ProfilePage() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-            onClick={() => {
-              setReadingPost(null);
-              setDeletedReadingNotice(null);
-            }}
+            onClick={closeReadingModal}
           >
             <motion.div
               initial={{ opacity: 0, y: 12, scale: 0.985 }}
@@ -704,8 +952,7 @@ export function ProfilePage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setReadingPost(null);
-                      setDeletedReadingNotice(null);
+                      closeReadingModal();
                       loadProfile(false);
                     }}
                     className="px-5 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium"
@@ -726,11 +973,9 @@ export function ProfilePage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setReadingPost(null);
-                        setDeletedReadingNotice(null);
-                      }}
+                      onClick={closeReadingModal}
                       className="w-10 h-10 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                      aria-label="Đóng bài viết"
                     >
                       <X className="w-5 h-5" />
                     </button>
@@ -751,6 +996,187 @@ export function ProfilePage() {
                       ))}
                     </div>
                   )}
+
+                  {/* Like & Bookmark Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-y site-hairline">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReadingLike(readingPost)}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                          readingPost.likedByMe
+                            ? 'border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
+                            : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${readingPost.likedByMe ? 'fill-current' : ''}`} />
+                        <span className="font-mono-nums">{readingPost.likesCount} Thích</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReadingBookmark(readingPost)}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                          readingPost.bookmarkedByMe
+                            ? 'border-[#B9D5C9] dark:border-[#2E4A3F] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
+                            : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                        }`}
+                      >
+                        <Bookmark
+                          className={`w-4 h-4 ${readingPost.bookmarkedByMe ? 'fill-current' : ''}`}
+                        />
+                        <span>{readingPost.bookmarkedByMe ? 'Đã lưu' : 'Lưu bài viết'}</span>
+                      </button>
+                    </div>
+                    {readingPost.tags.length > 0 && (
+                      <span className="text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                        {readingPost.tags.map((t) => `#${t}`).join(' · ')}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Comments Section */}
+                  <div className="space-y-4">
+                    <h3 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                      Bình luận ({Math.max(readingPost.commentsCount, comments.length)})
+                    </h3>
+
+                    {user ? (
+                      <form onSubmit={handleSendComment} className="flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={1500}
+                          value={commentText}
+                          onChange={(e) => setCommentText(e.target.value)}
+                          placeholder="Viết bình luận..."
+                          className="min-w-0 flex-1 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingComment || !commentText.trim()}
+                          className="px-4 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Gửi</span>
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                          Đăng nhập để để lại bình luận hoặc thả tim cho bài viết này.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openAuthModal('Đăng nhập để bình luận bài viết.')}
+                          className="px-3.5 py-2 rounded-xl site-btn-primary text-xs font-medium whitespace-nowrap"
+                        >
+                          Đăng nhập
+                        </button>
+                      </div>
+                    )}
+
+                    {loadingComments ? (
+                      <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Đang tải bình luận...</p>
+                    ) : commentsError ? (
+                      <div className="p-4 rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-[#B55654] dark:text-[#E58E87]">{commentsError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void openProfilePost(readingPost)}
+                          className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium whitespace-nowrap"
+                        >
+                          Thử tải lại
+                        </button>
+                      </div>
+                    ) : comments.length === 0 ? (
+                      <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] py-2">
+                        Chưa có bình luận nào.
+                      </p>
+                    ) : (
+                      <ul className="divide-y site-hairline">
+                        {comments.map((c) => {
+                          const canDelete =
+                            user &&
+                            (user.id === c.userId ||
+                              user.id === readingPost.userId ||
+                              user.role === 'admin');
+                          return (
+                            <li
+                              key={c.id}
+                              className="py-4 first:pt-2 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3"
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const authorId = c.author.id;
+                                    closeReadingModal();
+                                    navigate('profile', { profileUserId: authorId });
+                                  }}
+                                  className="shrink-0 rounded-full"
+                                >
+                                  <UserAvatar
+                                    avatarId={c.author.avatarId}
+                                    name={c.author.displayName}
+                                    sizeClass="w-8 h-8"
+                                    thumb
+                                  />
+                                </button>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const authorId = c.author.id;
+                                        closeReadingModal();
+                                        navigate('profile', { profileUserId: authorId });
+                                      }}
+                                      className="font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:underline"
+                                    >
+                                      {c.author.displayName}
+                                    </button>
+                                    <span className="text-[#6E7D76] dark:text-[#9EB0A8] font-mono-nums">
+                                      {new Date(c.createdAt).toLocaleDateString('vi-VN')}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-sm text-[#18221E] dark:text-[#EEF3F0] leading-relaxed whitespace-pre-wrap">
+                                    {c.content}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleCommentLike(c)}
+                                  className={`px-2 py-1 min-h-[32px] rounded-lg text-xs inline-flex items-center gap-1 transition-colors ${
+                                    c.likedByMe
+                                      ? 'bg-[#FDF5F4] dark:bg-[#332020] text-[#B55654] dark:text-[#E58E87]'
+                                      : 'text-[#6E7D76] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                                  }`}
+                                  aria-label={c.likedByMe ? 'Bỏ thích bình luận' : 'Thích bình luận'}
+                                >
+                                  <Heart className={`w-3.5 h-3.5 ${c.likedByMe ? 'fill-current' : ''}`} />
+                                  {(c.likesCount ?? 0) > 0 && (
+                                    <span className="font-mono-nums text-[11px]">{c.likesCount}</span>
+                                  )}
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteComment(c)}
+                                    className="p-1.5 rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020]"
+                                    aria-label="Xóa bình luận"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
                 </>
               )}
             </motion.div>

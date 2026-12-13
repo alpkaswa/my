@@ -121,10 +121,10 @@ export function isLikelyTestNoiseEntry(
 export function isLikelyTestNoiseComment(content: string): boolean {
   const clean = (content || '').trim();
   if (!clean) return true;
-  if (CASUAL_GREETING_PATTERN.test(clean) || TEMP_BRAND_PATTERN.test(clean)) {
+  if (TEMP_BRAND_PATTERN.test(clean)) {
     return true;
   }
-  return isSingleGarbageToken(clean);
+  return /^(aloloooo|test\s*greeting)$/i.test(clean);
 }
 
 export const DIARY_WRITING_PROMPTS: { title: string; starter: string }[] = [

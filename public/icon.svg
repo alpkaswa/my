@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#588D7B" />
+      <stop offset="100%" stop-color="#3C6758" />
+    </linearGradient>
+    <linearGradient id="paper" x1="150" y1="120" x2="362" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCFDFC" />
+      <stop offset="100%" stop-color="#EDF2EF" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)" />
+  <rect x="26" y="26" width="460" height="460" rx="110" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="4" />
+  <rect x="148" y="114" width="216" height="284" rx="28" fill="url(#paper)" />
+  <rect x="148" y="114" width="28" height="284" rx="12" fill="#DCE4DF" />
+  <path d="M294 114v74l-18-14-18 14v-74h36z" fill="#D9822B" />
+  <path d="M204 226h122M204 264h104M204 302h82" stroke="#4C7E6D" stroke-width="14" stroke-linecap="round" stroke-opacity="0.82" />
+  <circle cx="318" cy="322" r="22" fill="#5D9883" fill-opacity="0.22" />
+  <path d="M310 330c0-13 10-22 22-22 0 13-10 22-22 22z" fill="#4C7E6D" />
+</svg>

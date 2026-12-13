@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Search,
@@ -12,10 +12,16 @@ import {
   Calendar,
   AlertCircle,
   Download,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  Printer,
+  PenLine,
+  MessageCircle,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { formatVietnameseDateFull } from '../lib/api';
+import { formatVietnameseDateFull, getTodayIsoDate } from '../lib/api';
 import { exportQuoteCardPng } from '../lib/quoteCardExport';
 import {
   deleteDiaryEntry,
@@ -31,11 +37,12 @@ import { getReadingWidthClass } from '../components/PageBackgroundLayer';
 import { RefreshButton } from '../components/RefreshButton';
 
 export function MemoriesPage() {
-  const { user, branding, navigate, readingPrefs, communityVersion, bumpCommunityVersion, showToast, confirmAction } = useApp();
+  const { user, branding, navigate, openCommunityPost, readingPrefs, communityVersion, bumpCommunityVersion, showToast, confirmAction } = useApp();
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [onThisDayEntries, setOnThisDayEntries] = useState<DiaryEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [moodFilter, setMoodFilter] = useState('');
@@ -50,9 +57,17 @@ export function MemoriesPage() {
   const [exportingCard, setExportingCard] = useState(false);
   const [revealedPrivateIds, setRevealedPrivateIds] = useState<Record<string, boolean>>({});
   const [showShortNotes, setShowShortNotes] = useState(false);
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [viewMode, setViewMode] = useState<'timeline' | 'calendar'>('timeline');
+  const [calendarMonth, setCalendarMonth] = useState<string>(() => getTodayIsoDate().slice(0, 7));
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => getTodayIsoDate());
 
   const reqSeqRef = useRef(0);
   const readingEntryIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setKnownTags([]);
+  }, [user?.id]);
 
   useEffect(() => {
     readingEntryIdRef.current = readingEntry?.id ?? null;
@@ -81,7 +96,10 @@ export function MemoriesPage() {
         return;
       }
       const reqSeq = ++reqSeqRef.current;
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const [allFiltered, otdEntries] = await Promise.all([
           fetchMyDiaryEntries(user.id, {
@@ -101,8 +119,23 @@ export function MemoriesPage() {
         });
 
         if (reqSeq !== reqSeqRef.current) return;
+        const discoveredTags = allFiltered.flatMap((e) => e.tags);
+        const noFiltersActive =
+          !query.trim() &&
+          !moodFilter &&
+          !tagFilter &&
+          !visibilityFilter &&
+          !favoriteOnly &&
+          !fromDate &&
+          !toDate;
+        setKnownTags((prev) =>
+          noFiltersActive
+            ? Array.from(new Set(discoveredTags)).sort((a, b) => a.localeCompare(b, 'vi'))
+            : Array.from(new Set([...prev, ...discoveredTags])).sort((a, b) => a.localeCompare(b, 'vi'))
+        );
         setEntries(finalList);
         setOnThisDayEntries(otdEntries);
+        setLoadError(null);
 
         const openId = readingEntryIdRef.current;
         if (openId) {
@@ -127,9 +160,11 @@ export function MemoriesPage() {
         }
       } catch (err) {
         if (reqSeq !== reqSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : 'Không thể tải kỷ niệm.';
+        if (!silent) setLoadError(msg);
         if (options?.throwOnError) throw err;
         if (!silent) {
-          showToast(err instanceof Error ? err.message : 'Không thể tải kỷ niệm.', 'error');
+          showToast(msg, 'error');
         }
       } finally {
         if (!silent && reqSeq === reqSeqRef.current) setLoading(false);
@@ -154,6 +189,7 @@ export function MemoriesPage() {
     try {
       const updated = await toggleDiaryFavorite(entry.id, !entry.isFavorite);
       setEntries((prev) => prev.map((e) => (e.id === entry.id ? updated : e)));
+      setOnThisDayEntries((prev) => prev.map((e) => (e.id === entry.id ? updated : e)));
       if (readingEntry?.id === entry.id) setReadingEntry(updated);
       bumpCommunityVersion();
       showToast(
@@ -169,12 +205,13 @@ export function MemoriesPage() {
     if (!user) return;
     confirmAction({
       title: 'Xóa kỷ niệm này?',
-      description: `Bài viết "${entry.title || 'Không tiêu đề'}" sẽ bị xóa vĩnh viễn và không thể khôi phục.`,
+      description: `Bài viết "${entry.title || 'Trang nhật ký không tiêu đề'}" sẽ bị xóa vĩnh viễn và không thể khôi phục.`,
       confirmLabel: 'Xóa bài viết',
       dangerous: true,
       onConfirm: async () => {
         await deleteDiaryEntry(entry.id, user.id);
         setEntries((prev) => prev.filter((e) => e.id !== entry.id));
+        setOnThisDayEntries((prev) => prev.filter((e) => e.id !== entry.id));
         if (readingEntry?.id === entry.id) setReadingEntry(null);
         bumpCommunityVersion();
         showToast('Đã xóa bài nhật ký.', 'info');
@@ -189,10 +226,64 @@ export function MemoriesPage() {
       : entries.filter((e) => !isLikelyTestNoiseEntry(e));
   const hiddenShortCount = entries.length - visibleEntries.length;
 
-  const allTags = Array.from(new Set(visibleEntries.flatMap((e) => e.tags)));
+  const allTags = Array.from(
+    new Set([
+      ...(knownTags.length > 0 ? knownTags : visibleEntries.flatMap((e) => e.tags)),
+      ...(tagFilter ? [tagFilter] : []),
+    ])
+  );
+
+  const entriesByDate = useMemo(() => {
+    const map = new Map<string, DiaryEntry[]>();
+    for (const entry of visibleEntries) {
+      const list = map.get(entry.entryDate) || [];
+      list.push(entry);
+      map.set(entry.entryDate, list);
+    }
+    return map;
+  }, [visibleEntries]);
+
+  const calendarCells = useMemo(() => {
+    const [yStr, mStr] = calendarMonth.split('-');
+    const year = Number(yStr) || new Date().getFullYear();
+    const monthIndex = (Number(mStr) || 1) - 1;
+    const firstDay = new Date(year, monthIndex, 1);
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    // Monday-first grid: Mon=0 ... Sun=6
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const cells: { date: string | null; day: number | null }[] = [];
+    for (let i = 0; i < startOffset; i++) {
+      cells.push({ date: null, day: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateIso = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ date: dateIso, day: d });
+    }
+    return {
+      year,
+      monthNumber: monthIndex + 1,
+      cells,
+    };
+  }, [calendarMonth]);
+
+  const shiftCalendarMonth = (delta: number) => {
+    const [yStr, mStr] = calendarMonth.split('-');
+    const year = Number(yStr) || new Date().getFullYear();
+    const monthIndex = (Number(mStr) || 1) - 1;
+    const next = new Date(year, monthIndex + delta, 1);
+    const nextYm = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+    setCalendarMonth(nextYm);
+    if (!selectedCalendarDate.startsWith(nextYm)) {
+      setSelectedCalendarDate(`${nextYm}-01`);
+    }
+  };
+
+  const todayIso = getTodayIsoDate();
+  const selectedDayEntries = entriesByDate.get(selectedCalendarDate) || [];
 
   return (
     <div className="space-y-8">
+      <div className="memories-screen-chrome space-y-8">
       {/* Header & On This Day */}
       <div className="pb-6 border-b site-hairline flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -205,6 +296,55 @@ export function MemoriesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <div
+            role="tablist"
+            aria-label="Chế độ xem kỷ niệm"
+            className="inline-flex items-center p-1 rounded-xl bg-[#EBF0ED] dark:bg-[#19201E] border site-hairline"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'timeline'}
+              onClick={() => setViewMode('timeline')}
+              className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'timeline'
+                  ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                  : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+              }`}
+            >
+              {viewMode === 'timeline' && (
+                <motion.span
+                  layoutId="memories-view-pill"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                />
+              )}
+              <List className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">Dòng thời gian</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'calendar'}
+              onClick={() => setViewMode('calendar')}
+              className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'calendar'
+                  ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                  : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+              }`}
+            >
+              {viewMode === 'calendar' && (
+                <motion.span
+                  layoutId="memories-view-pill"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                />
+              )}
+              <Calendar className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">Lịch tháng</span>
+            </button>
+          </div>
+
           <RefreshButton
             onRefresh={() => fetchMemories(false, { throwOnError: true })}
             ariaLabel="Làm mới danh sách kỷ niệm"
@@ -241,7 +381,7 @@ export function MemoriesPage() {
                   {formatVietnameseDateFull(item.entryDate)}
                 </p>
                 <h3 className="mt-1 font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                  {item.title}
+                  {item.title || 'Trang nhật ký không tiêu đề'}
                 </h3>
                 <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8] line-clamp-2">
                   {item.content}
@@ -369,7 +509,15 @@ export function MemoriesPage() {
         </div>
       </section>
 
-      {/* Electronic Journal Timeline */}
+      {/* Electronic Journal Timeline OR Monthly Calendar */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={`${viewMode}-${loading ? 'loading' : loadError && entries.length === 0 ? 'error' : visibleEntries.length === 0 ? 'empty' : 'list'}-${visibilityFilter}-${moodFilter}-${favoriteOnly ? 'fav' : 'all'}-${tagFilter}`}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        >
       {loading ? (
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
@@ -378,6 +526,202 @@ export function MemoriesPage() {
               className="h-36 rounded-2xl site-paper-sheet border animate-pulse"
             />
           ))}
+        </div>
+      ) : loadError && entries.length === 0 ? (
+        <div className="site-paper-sheet rounded-2xl border p-8 sm:p-10 text-center space-y-3">
+          <AlertCircle className="w-7 h-7 text-[#B55654] dark:text-[#E58E87] mx-auto" />
+          <p className="text-sm text-[#B55654] dark:text-[#E58E87]">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void fetchMemories(false)}
+            className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium"
+          >
+            Thử tải lại
+          </button>
+        </div>
+      ) : viewMode === 'calendar' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Monthly Grid */}
+          <div className="lg:col-span-7 site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                Tháng {calendarCells.monthNumber}, {calendarCells.year}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => shiftCalendarMonth(-1)}
+                  className="p-2 min-w-[36px] min-h-[36px] rounded-xl border site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] flex items-center justify-center transition-colors"
+                  aria-label="Tháng trước"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalendarMonth(todayIso.slice(0, 7));
+                    setSelectedCalendarDate(todayIso);
+                  }}
+                  className="px-3 py-1.5 min-h-[36px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                >
+                  Hôm nay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shiftCalendarMonth(1)}
+                  className="p-2 min-w-[36px] min-h-[36px] rounded-xl border site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] flex items-center justify-center transition-colors"
+                  aria-label="Tháng sau"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-[#6E7D76] dark:text-[#9EB0A8] pb-1">
+              {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((dow) => (
+                <div key={dow} className="py-1">
+                  {dow}
+                </div>
+              ))}
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={calendarMonth}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3, transition: { duration: 0.1 } }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="grid grid-cols-7 gap-1.5"
+              >
+                {calendarCells.cells.map((cell, i) => {
+                  if (!cell.date || !cell.day) {
+                    return <div key={`empty-${i}`} className="h-14 sm:h-16" />;
+                  }
+                  const dayEntries = entriesByDate.get(cell.date) || [];
+                  const isSelected = selectedCalendarDate === cell.date;
+                  const isToday = cell.date === todayIso;
+                  const dots = dayEntries
+                    .slice(0, 3)
+                    .map((e) => (e.moods[0] && MOOD_MAP[e.moods[0]] ? MOOD_MAP[e.moods[0]].dotColor : '#4C7E6D'));
+
+                  return (
+                    <button
+                      key={cell.date}
+                      type="button"
+                      onClick={() => setSelectedCalendarDate(cell.date!)}
+                      className={`h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col items-center justify-between transition-all ${
+                        isSelected
+                          ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/80 dark:bg-[#1D2C27] ring-1 ring-[#4C7E6D]/30'
+                          : dayEntries.length > 0
+                            ? 'site-hairline bg-[#F6F8F7]/80 dark:bg-[#161D1B] hover:border-[#4C7E6D]/60'
+                            : 'border-transparent hover:bg-[#EBF0ED]/60 dark:hover:bg-[#222B28]/60'
+                      }`}
+                    >
+                      <span
+                        className={`text-xs font-mono-nums leading-none px-1.5 py-0.5 rounded-full ${
+                          isToday
+                            ? 'bg-[#4C7E6D] text-white font-semibold'
+                            : 'text-[#18221E] dark:text-[#EEF3F0]'
+                        }`}
+                      >
+                        {cell.day}
+                      </span>
+
+                      <div className="flex items-center justify-center gap-1 min-h-[10px]">
+                        {dots.map((color, dotIdx) => (
+                          <span
+                            key={dotIdx}
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: color }}
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Selected Day Panel */}
+          <div className="lg:col-span-5 site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b site-hairline">
+              <div>
+                <p className="text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A]">
+                  Nhật ký trong ngày
+                </p>
+                <h3 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  {formatVietnameseDateFull(selectedCalendarDate)}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('diary', { prefillDate: selectedCalendarDate })}
+                className="px-3 py-2 min-h-[36px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
+              >
+                <PenLine className="w-3.5 h-3.5" />
+                <span>Viết ngày này</span>
+              </button>
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={selectedCalendarDate}
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3, transition: { duration: 0.1 } }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {selectedDayEntries.length === 0 ? (
+                  <div className="py-8 text-center space-y-2">
+                    <p className="text-sm text-[#52605A] dark:text-[#9EB0A8]">
+                      Chưa có trang viết nào trong ngày này.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {selectedDayEntries.map((entry) => {
+                      const isVeiled = entry.visibility === 'private' && !revealedPrivateIds[entry.id];
+                      const moodText = entry.moods
+                        .map((m) => (MOOD_MAP[m] ? `${MOOD_MAP[m].emoji} ${MOOD_MAP[m].label}` : m))
+                        .join(' · ');
+                      return (
+                        <div
+                          key={entry.id}
+                          className="p-4 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                              {entry.title || 'Trang nhật ký không tiêu đề'}
+                            </h4>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeletedReadingNotice(null);
+                                setReadingEntry(entry);
+                              }}
+                              className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline shrink-0"
+                            >
+                              Đọc
+                            </button>
+                          </div>
+                          {moodText && (
+                            <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8]">
+                              {moodText}
+                            </p>
+                          )}
+                          <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] line-clamp-2">
+                            {isVeiled ? 'Bài viết riêng tư đang được ẩn — nhấn Đọc để mở.' : entry.content}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </div>
       ) : visibleEntries.length === 0 ? (
         <div className="site-paper-sheet rounded-2xl border p-8 sm:p-12 text-center">
@@ -416,7 +760,7 @@ export function MemoriesPage() {
       ) : (
         <div className="space-y-6">
           <div className="relative pl-5 sm:pl-8 space-y-5 sm:space-y-6 before:content-[''] before:absolute before:left-2 sm:before:left-3 before:top-4 before:bottom-4 before:w-px before:bg-[#DCE4DF] dark:before:bg-[#2B3632]">
-            {visibleEntries.map((entry) => {
+            {visibleEntries.map((entry, idx) => {
             const firstMood = entry.moods[0] ? MOOD_MAP[entry.moods[0]] : null;
             const moodText = entry.moods
               .map((m) => (MOOD_MAP[m] ? `${MOOD_MAP[m].emoji} ${MOOD_MAP[m].label}` : m))
@@ -436,9 +780,16 @@ export function MemoriesPage() {
                   : 'Riêng tư';
 
             return (
-              <article
+              <motion.article
                 key={entry.id}
-                className="relative site-paper-sheet site-card-hover rounded-2xl border p-4 sm:p-7 hover:border-[#B5C6BD] dark:hover:border-[#3A4A43] transition-all"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.22,
+                  delay: Math.min(idx, 5) * 0.025,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="relative site-paper-sheet site-card-hover rounded-2xl border p-4 sm:p-7 hover:border-[#B5C6BD] dark:hover:border-[#3A4A43]"
               >
                 <span
                   aria-hidden="true"
@@ -475,7 +826,7 @@ export function MemoriesPage() {
                     </div>
 
                     <h2 className="mt-2 font-serif-display text-xl sm:text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                      {entry.title}
+                      {entry.title || 'Trang nhật ký không tiêu đề'}
                     </h2>
                   </div>
 
@@ -511,61 +862,76 @@ export function MemoriesPage() {
                   </div>
                 </div>
 
-                {isPrivateVeiled ? (
-                  <div className="mt-4 p-4 rounded-2xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-2">
-                      <Lock className="w-3.5 h-3.5" />
-                      Bài viết riêng tư đang được ẩn nội dung
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRevealedPrivateIds((prev) => ({ ...prev, [entry.id]: true }))
-                      }
-                      className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
+                <AnimatePresence mode="wait" initial={false}>
+                  {isPrivateVeiled ? (
+                    <motion.div
+                      key="veiled"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                      transition={{ duration: 0.18 }}
+                      className="mt-4 p-4 rounded-2xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline flex flex-wrap items-center justify-between gap-3"
                     >
-                      Hiện nội dung
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <p className="mt-3 reading-prose text-[#3E4C46] dark:text-[#CFDAD4] line-clamp-4 whitespace-pre-wrap">
-                      {entry.content}
-                    </p>
-
-                    {entry.images.length > 0 && (
-                      <div className="mt-4 flex gap-2.5 overflow-x-auto pb-1">
-                        {entry.images.map((img) => (
-                          <div
-                            key={img.id}
-                            className="w-24 h-20 rounded-xl overflow-hidden border site-hairline shrink-0"
-                          >
-                            <ProtectedImage
-                              mediaId={img.id}
-                              alt={img.originalName}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-4 flex items-center justify-between text-xs text-[#52605A] dark:text-[#9EB0A8]">
-                      <span className="font-mono-nums">{entry.wordCount} từ</span>
+                      <span className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5" />
+                        Bài viết riêng tư đang được ẩn nội dung
+                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDeletedReadingNotice(null);
-                          setReadingEntry(entry);
-                        }}
-                        className="font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
+                        onClick={() =>
+                          setRevealedPrivateIds((prev) => ({ ...prev, [entry.id]: true }))
+                        }
+                        className="text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
                       >
-                        Đọc toàn bộ
+                        Hiện nội dung
                       </button>
-                    </div>
-                  </>
-                )}
-              </article>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="revealed"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <p className="mt-3 reading-prose text-[#3E4C46] dark:text-[#CFDAD4] line-clamp-4 whitespace-pre-wrap">
+                        {entry.content}
+                      </p>
+
+                      {entry.images.length > 0 && (
+                        <div className="mt-4 flex gap-2.5 overflow-x-auto pb-1">
+                          {entry.images.map((img) => (
+                            <div
+                              key={img.id}
+                              className="w-24 h-20 rounded-xl overflow-hidden border site-hairline shrink-0"
+                            >
+                              <ProtectedImage
+                                mediaId={img.id}
+                                alt={img.originalName}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-4 flex items-center justify-between text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                        <span className="font-mono-nums">{entry.wordCount} từ</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletedReadingNotice(null);
+                            setReadingEntry(entry);
+                          }}
+                          className="font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
+                        >
+                          Đọc toàn bộ
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.article>
             );
           })}
           </div>
@@ -582,6 +948,9 @@ export function MemoriesPage() {
           )}
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
+      </div>
 
       {/* Electronic Book Reading Modal */}
       <AnimatePresence>
@@ -591,7 +960,7 @@ export function MemoriesPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+            className="memories-print-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
             onClick={() => {
               setReadingEntry(null);
               setDeletedReadingNotice(null);
@@ -605,7 +974,7 @@ export function MemoriesPage() {
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
-              className={`w-full ${getReadingWidthClass(readingPrefs.maxWidth)} max-h-[92dvh] sm:max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#19201E] border site-hairline p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-8 lg:p-10 shadow-xl shadow-black/15`}
+              className={`memories-print-sheet w-full ${getReadingWidthClass(readingPrefs.maxWidth)} max-h-[92dvh] sm:max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#19201E] border site-hairline p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-8 lg:p-10 shadow-xl shadow-black/15`}
             >
               {deletedReadingNotice ? (
                 <div className="py-8 text-center space-y-4">
@@ -646,7 +1015,7 @@ export function MemoriesPage() {
                         : 'Riêng tư'}
                   </p>
                   <h2 className="mt-1.5 font-serif-display text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                    {readingEntry.title}
+                    {readingEntry.title || 'Trang nhật ký không tiêu đề'}
                   </h2>
                   {readingEntry.moods.length > 0 && (
                     <p className="mt-2 text-sm text-[#52605A] dark:text-[#9EB0A8]">
@@ -663,7 +1032,7 @@ export function MemoriesPage() {
                     setReadingEntry(null);
                     setDeletedReadingNotice(null);
                   }}
-                  className="p-2 rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                  className="memories-print-actions p-2 rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
                   aria-label="Đóng trang đọc"
                 >
                   <X className="w-5 h-5" />
@@ -695,7 +1064,35 @@ export function MemoriesPage() {
                 <span className="text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
                   {readingEntry.tags.map((t) => `#${t}`).join(' ')}
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="memories-print-actions flex flex-wrap items-center gap-2">
+                  {readingEntry.visibility === 'public' && !readingEntry.hiddenByAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = readingEntry.id;
+                        setReadingEntry(null);
+                        setDeletedReadingNotice(null);
+                        openCommunityPost(id);
+                      }}
+                      className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                      <span>
+                        Xem bình luận
+                        {typeof readingEntry.commentsCount === 'number' && readingEntry.commentsCount > 0
+                          ? ` (${readingEntry.commentsCount})`
+                          : ''}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>In / Lưu PDF</span>
+                  </button>
                   <button
                     type="button"
                     disabled={exportingCard}

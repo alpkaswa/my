@@ -170,13 +170,20 @@ export const ChillGallerySection = memo(function ChillGallerySection({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setCategory(tab.id)}
-                className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                    ? 'text-[#18221E] dark:text-[#EEF3F0]'
                     : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                 }`}
               >
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId="gallery-category-pill"
+                    transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
+                    className="absolute inset-0 rounded-lg bg-white dark:bg-[#222B28] shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -184,7 +191,15 @@ export const ChillGallerySection = memo(function ChillGallerySection({
       </div>
 
       {/* Pinterest-style Masonry Columns */}
-      <div className="columns-1 min-[480px]:columns-2 lg:columns-3 gap-4 space-y-4">
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={category}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="columns-1 min-[480px]:columns-2 lg:columns-3 gap-4 space-y-4"
+        >
         {visiblePhotos.map((photo) => (
           <figure
             key={photo.id}
@@ -229,7 +244,8 @@ export const ChillGallerySection = memo(function ChillGallerySection({
             </figcaption>
           </figure>
         ))}
-      </div>
+        </motion.div>
+      </AnimatePresence>
 
       {/* Fullscreen Lightbox Modal */}
       <AnimatePresence>
