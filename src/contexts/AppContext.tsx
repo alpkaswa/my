@@ -909,9 +909,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     ? 'đã lưu bài viết của bạn'
                     : newestUnread.type === 'comment'
                       ? 'đã bình luận bài viết của bạn'
-                      : newestUnread.type === 'follow'
-                        ? 'đã bắt đầu theo dõi bạn'
-                        : 'đã thích bài viết của bạn';
+                      : newestUnread.type === 'reply'
+                        ? 'đã trả lời bình luận của bạn'
+                        : newestUnread.type === 'follow'
+                          ? 'đã bắt đầu theo dõi bạn'
+                          : 'đã thích bài viết của bạn';
               showToast(`${newestUnread.actor.displayName} ${singleText}`, 'info');
             } else {
               showToast(`Bạn có ${unreadCount} thông báo tương tác mới.`, 'info');
@@ -927,7 +929,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (i.type === 'post_like') return prefs.postLikes;
           if (i.type === 'comment_like') return prefs.commentLikes;
           if (i.type === 'post_bookmark') return prefs.postBookmarks;
-          if (i.type === 'comment') return prefs.comments ?? true;
+          if (i.type === 'comment' || i.type === 'reply') return prefs.comments ?? true;
           return true;
         });
         items.forEach((i) => seenNotifIdsRef.current.add(i.id));
@@ -944,9 +946,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ? 'đã lưu bài viết của bạn'
                 : newest.type === 'comment'
                   ? 'đã bình luận bài viết của bạn'
-                  : newest.type === 'follow'
-                    ? 'đã bắt đầu theo dõi bạn'
-                    : 'đã thích bài viết của bạn';
+                  : newest.type === 'reply'
+                    ? 'đã trả lời bình luận của bạn'
+                    : newest.type === 'follow'
+                      ? 'đã bắt đầu theo dõi bạn'
+                      : 'đã thích bài viết của bạn';
           showToast(`${newest.actor.displayName} ${actionText}`, 'info');
         }
       },

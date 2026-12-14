@@ -998,11 +998,10 @@ function mapNotificationDoc(id: string, data: Record<string, unknown>): AppNotif
     rawType === 'comment_like' ||
     rawType === 'post_bookmark' ||
     rawType === 'comment' ||
+    rawType === 'reply' ||
     rawType === 'follow'
       ? rawType
-      : rawType === 'reply'
-        ? 'comment'
-        : 'post_like';
+      : 'post_like';
   return {
     id,
     recipientId: String(data.recipientId || ''),
@@ -1355,12 +1354,19 @@ export async function fetchCommunityPostDetail(
     .map((c, idx) => {
       const uid = String(c.data.userId || '');
       const liveProfile = commentProfiles.get(uid);
+      const createdAtIso = toIsoString(c.data.createdAt);
+      const updatedAtIso = c.data.updatedAt ? toIsoString(c.data.updatedAt) : createdAtIso;
       return {
         id: c.id,
         entryId,
         userId: uid,
+        parentCommentId:
+          typeof c.data.parentCommentId === 'string' && c.data.parentCommentId.trim()
+            ? c.data.parentCommentId.trim()
+            : null,
         content: String(c.data.content || ''),
-        createdAt: toIsoString(c.data.createdAt),
+        createdAt: createdAtIso,
+        updatedAt: updatedAtIso,
         likesCount: typeof c.data.likesCount === 'number' ? c.data.likesCount : 0,
         likedByMe: likedCommentFlags[idx],
         author: {
@@ -1473,7 +1479,8 @@ export async function togglePostBookmark(
 export async function addPostComment(
   entryId: string,
   content: string,
-  actor: UserProfile
+  actor: UserProfile,
+  parentComment?: { id: string; userId: string } | null
 ): Promise<{ comment: PostComment; commentsCount: number }> {
   const cleanContent = content.trim().slice(0, 2000);
   if (!cleanContent) {
@@ -1483,6 +1490,8 @@ export async function addPostComment(
   const commentId = generateFirestoreId();
   const entryRef = doc(db, 'diaryEntries', entryId);
   const commentRef = doc(db, 'diaryEntries', entryId, 'comments', commentId);
+  const safeParentId =
+    parentComment?.id && /^[a-zA-Z0-9_\-]+$/.test(parentComment.id) ? parentComment.id : null;
 
   let postOwnerId = '';
   let postTitle = '';
@@ -1508,7 +1517,7 @@ export async function addPostComment(
       authorAvatarId: actor.avatarId || null,
       authorRole: actor.role,
       content: cleanContent,
-      parentCommentId: null,
+      parentCommentId: safeParentId,
       likesCount: 0,
       isHidden: false,
       isPostPublic: true,
@@ -1522,7 +1531,20 @@ export async function addPostComment(
     return nextCount;
   });
 
-  if (postOwnerId && postOwnerId !== actor.id) {
+  const parentOwnerId = parentComment?.userId || '';
+  if (safeParentId && parentOwnerId && parentOwnerId !== actor.id) {
+    await sendNotificationBestEffort({
+      recipientId: parentOwnerId,
+      actor,
+      type: 'reply',
+      postId: entryId,
+      commentId,
+      title: postTitle || 'Bài viết cộng đồng',
+      message: cleanContent.slice(0, 200),
+    });
+  }
+
+  if (postOwnerId && postOwnerId !== actor.id && postOwnerId !== parentOwnerId) {
     await sendNotificationBestEffort({
       recipientId: postOwnerId,
       actor,
@@ -1534,13 +1556,16 @@ export async function addPostComment(
     });
   }
 
+  const nowIso = new Date().toISOString();
   return {
     comment: {
       id: commentId,
       entryId,
       userId: actor.id,
+      parentCommentId: safeParentId,
       content: cleanContent,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       likesCount: 0,
       likedByMe: false,
       author: {
@@ -1550,6 +1575,28 @@ export async function addPostComment(
       },
     },
     commentsCount,
+  };
+}
+
+export async function updatePostComment(
+  entryId: string,
+  commentId: string,
+  content: string,
+  actor: UserProfile
+): Promise<{ content: string; updatedAt: string }> {
+  const cleanContent = content.trim().slice(0, 2000);
+  if (!cleanContent) {
+    throw new Error('Nội dung bình luận không được để trống.');
+  }
+  await updateDoc(doc(db, 'diaryEntries', entryId, 'comments', commentId), {
+    content: cleanContent,
+    authorName: actor.displayName.slice(0, 60) || 'Thành viên',
+    authorAvatarId: actor.avatarId || null,
+    updatedAt: serverTimestamp(),
+  });
+  return {
+    content: cleanContent,
+    updatedAt: new Date().toISOString(),
   };
 }
 

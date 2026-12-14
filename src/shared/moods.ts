@@ -150,8 +150,10 @@ export interface PostComment {
   id: string;
   entryId: string;
   userId: string;
+  parentCommentId: string | null;
   content: string;
   createdAt: string;
+  updatedAt: string;
   likesCount: number;
   likedByMe: boolean;
   author: {
@@ -417,7 +419,13 @@ export const DEFAULT_BRANDING: SiteBrandingConfig = {
   logoMediaId: null,
 };
 
-export type NotificationType = 'post_like' | 'comment_like' | 'post_bookmark' | 'comment' | 'follow';
+export type NotificationType =
+  | 'post_like'
+  | 'comment_like'
+  | 'post_bookmark'
+  | 'comment'
+  | 'reply'
+  | 'follow';
 
 export interface NotificationPreferences {
   inAppEnabled: boolean;

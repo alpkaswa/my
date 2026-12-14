@@ -43,6 +43,7 @@ function getNotificationMessage(n: AppNotification): string {
   if (n.type === 'comment_like') return 'đã thích bình luận của bạn';
   if (n.type === 'post_bookmark') return 'đã lưu bài viết của bạn';
   if (n.type === 'comment') return 'đã bình luận bài viết của bạn';
+  if (n.type === 'reply') return 'đã trả lời bình luận của bạn';
   if (n.type === 'follow') return 'đã bắt đầu theo dõi bạn';
   return 'đã thích bài viết của bạn';
 }
@@ -114,7 +115,11 @@ export function NotificationBell({
   if (!user) return null;
 
   const filtered =
-    filter === 'all' ? notifications : notifications.filter((n) => n.type === filter);
+    filter === 'all'
+      ? notifications
+      : filter === 'comment'
+        ? notifications.filter((n) => n.type === 'comment' || n.type === 'reply')
+        : notifications.filter((n) => n.type === filter);
 
   const handleOpenNotification = (n: AppNotification) => {
     if (!n.isRead) {
@@ -134,7 +139,7 @@ export function NotificationBell({
     setOpen(false);
     openCommunityPost(
       n.entryId,
-      n.type === 'comment_like' || n.type === 'comment' ? n.commentId : null
+      n.type === 'comment_like' || n.type === 'comment' || n.type === 'reply' ? n.commentId : null
     );
   };
 
@@ -405,7 +410,7 @@ export function NotificationBell({
                     ) : (
                       filtered.map((n) => {
                         const isBookmark = n.type === 'post_bookmark';
-                        const isComment = n.type === 'comment';
+                        const isComment = n.type === 'comment' || n.type === 'reply';
                         const isFollow = n.type === 'follow';
                         return (
                           <div
@@ -460,7 +465,7 @@ export function NotificationBell({
                                   <span>{getNotificationMessage(n)}</span>
                                 </p>
 
-                                {(n.type === 'comment_like' || n.type === 'comment') && n.commentExcerpt && (
+                                {(n.type === 'comment_like' || n.type === 'comment' || n.type === 'reply') && n.commentExcerpt && (
                                   <p className="mt-1 text-[11px] text-[#52605A] dark:text-[#9EB0A8] italic line-clamp-2">
                                     “{n.commentExcerpt}”
                                   </p>
@@ -491,7 +496,7 @@ export function NotificationBell({
                                       onClick={() => handleOpenNotification(n)}
                                       className="px-2 py-1 rounded-md text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
                                     >
-                                      {n.type === 'comment_like' || n.type === 'comment'
+                                      {n.type === 'comment_like' || n.type === 'comment' || n.type === 'reply'
                                         ? 'Xem bình luận'
                                         : 'Xem bài viết'}
                                     </button>

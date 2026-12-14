@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Search,
   Heart,
   Lock,
+  Unlock,
+  KeyRound,
+  ShieldCheck,
   Globe2,
   FileEdit,
   Edit3,
@@ -12,6 +15,7 @@ import {
   Calendar,
   AlertCircle,
   Download,
+  FileText,
   List,
   ChevronLeft,
   ChevronRight,
@@ -19,12 +23,25 @@ import {
   PenLine,
   MessageCircle,
 } from 'lucide-react';
+import { reauthenticateWithPopup } from 'firebase/auth';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatVietnameseDateFull, getTodayIsoDate } from '../lib/api';
+import { buildDiaryMarkdown, downloadTextFile } from '../lib/diaryExport';
+import { auth, googleProvider } from '../lib/firebase';
+import {
+  hasMemoriesPin,
+  isMemoriesUnlocked,
+  isValidMemoriesPinFormat,
+  lockMemoriesSession,
+  removeMemoriesPin,
+  setMemoriesPin,
+  verifyMemoriesPin,
+} from '../lib/privacyPin';
 import { exportQuoteCardPng } from '../lib/quoteCardExport';
 import {
   deleteDiaryEntry,
+  exportMyAccountData,
   fetchMyDiaryEntries,
   fetchMyDiaryEntry,
   fetchOnThisDayEntries,
@@ -55,6 +72,7 @@ export function MemoriesPage() {
   const [readingEntry, setReadingEntry] = useState<DiaryEntry | null>(null);
   const [deletedReadingNotice, setDeletedReadingNotice] = useState<string | null>(null);
   const [exportingCard, setExportingCard] = useState(false);
+  const [exportingArchive, setExportingArchive] = useState<'md' | 'json' | null>(null);
   const [revealedPrivateIds, setRevealedPrivateIds] = useState<Record<string, boolean>>({});
   const [showShortNotes, setShowShortNotes] = useState(false);
   const [knownTags, setKnownTags] = useState<string[]>([]);
@@ -62,18 +80,39 @@ export function MemoriesPage() {
   const [calendarMonth, setCalendarMonth] = useState<string>(() => getTodayIsoDate().slice(0, 7));
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => getTodayIsoDate());
 
+  const [hasPin, setHasPin] = useState(() => hasMemoriesPin(user?.id));
+  const [unlocked, setUnlocked] = useState(() => isMemoriesUnlocked(user?.id));
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [verifyingPin, setVerifyingPin] = useState(false);
+  const [resettingPin, setResettingPin] = useState(false);
+
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinMode, setPinMode] = useState<'set' | 'change' | 'remove'>('set');
+  const [currentPinInput, setCurrentPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [pinModalError, setPinModalError] = useState<string | null>(null);
+  const [savingPinModal, setSavingPinModal] = useState(false);
+
   const reqSeqRef = useRef(0);
   const readingEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setKnownTags([]);
+    const pinConfigured = hasMemoriesPin(user?.id);
+    setHasPin(pinConfigured);
+    setUnlocked(isMemoriesUnlocked(user?.id));
+    setPinInput('');
+    setPinError(null);
+    setShowPinModal(false);
   }, [user?.id]);
 
   useEffect(() => {
     readingEntryIdRef.current = readingEntry?.id ?? null;
   }, [readingEntry?.id]);
 
-  useBodyScrollLock(Boolean(readingEntry));
+  useBodyScrollLock(Boolean(readingEntry) || showPinModal);
 
   useEffect(() => {
     if (!readingEntry) return;
@@ -280,6 +319,160 @@ export function MemoriesPage() {
 
   const todayIso = getTodayIsoDate();
   const selectedDayEntries = entriesByDate.get(selectedCalendarDate) || [];
+  const isVaultLocked = Boolean(user && hasPin && !unlocked);
+
+  useEffect(() => {
+    if (!showPinModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPinModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPinModal]);
+
+  const handleUnlockMemories = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const clean = pinInput.trim();
+    if (!isValidMemoriesPinFormat(clean)) {
+      setPinError('Mã PIN gồm 4 đến 6 chữ số.');
+      return;
+    }
+    setVerifyingPin(true);
+    setPinError(null);
+    try {
+      const ok = await verifyMemoriesPin(user.id, clean);
+      if (ok) {
+        setUnlocked(true);
+        setPinInput('');
+        showToast('Đã mở khóa không gian Kỷ niệm.', 'success');
+      } else {
+        setPinError('Mã PIN chưa chính xác. Vui lòng thử lại.');
+      }
+    } finally {
+      setVerifyingPin(false);
+    }
+  };
+
+  const handleForgotPinGoogleReset = async () => {
+    if (!user) return;
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      showToast('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'error');
+      return;
+    }
+    setResettingPin(true);
+    setPinError(null);
+    try {
+      await reauthenticateWithPopup(fbUser, googleProvider);
+      removeMemoriesPin(user.id);
+      setHasPin(false);
+      setUnlocked(true);
+      setPinInput('');
+      showToast('Đã xác thực Google và gỡ khóa mã PIN cho Kỷ niệm.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast('Không thể xác thực lại Google lúc này.', 'error');
+      }
+    } finally {
+      setResettingPin(false);
+    }
+  };
+
+  const handleLockNow = () => {
+    if (!user || !hasPin) return;
+    lockMemoriesSession(user.id);
+    setUnlocked(false);
+    setReadingEntry(null);
+    setPinInput('');
+    setPinError(null);
+    showToast('Đã khóa tạm Kỷ niệm.', 'info');
+  };
+
+  const openPinConfigModal = () => {
+    setPinMode(hasPin ? 'change' : 'set');
+    setCurrentPinInput('');
+    setNewPinInput('');
+    setConfirmPinInput('');
+    setPinModalError(null);
+    setShowPinModal(true);
+  };
+
+  const handleSubmitPinModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setPinModalError(null);
+    setSavingPinModal(true);
+    try {
+      if (pinMode === 'change' || pinMode === 'remove') {
+        const ok = await verifyMemoriesPin(user.id, currentPinInput.trim());
+        if (!ok) {
+          setPinModalError('Mã PIN hiện tại chưa đúng.');
+          return;
+        }
+      }
+      if (pinMode === 'remove') {
+        removeMemoriesPin(user.id);
+        setHasPin(false);
+        setUnlocked(true);
+        setShowPinModal(false);
+        showToast('Đã gỡ bỏ khóa mã PIN cho Kỷ niệm.', 'info');
+        return;
+      }
+      if (!isValidMemoriesPinFormat(newPinInput)) {
+        setPinModalError('Mã PIN mới phải gồm 4 đến 6 chữ số.');
+        return;
+      }
+      if (newPinInput.trim() !== confirmPinInput.trim()) {
+        setPinModalError('Mã PIN xác nhận không khớp.');
+        return;
+      }
+      await setMemoriesPin(user.id, newPinInput.trim());
+      setHasPin(true);
+      setUnlocked(true);
+      setShowPinModal(false);
+      showToast(
+        pinMode === 'set'
+          ? 'Đã bật khóa mã PIN cho trang Kỷ niệm.'
+          : 'Đã cập nhật mã PIN mới.',
+        'success'
+      );
+    } catch (err) {
+      setPinModalError(err instanceof Error ? err.message : 'Không thể lưu mã PIN.');
+    } finally {
+      setSavingPinModal(false);
+    }
+  };
+
+  const handleArchiveExport = async (format: 'md' | 'json') => {
+    if (!user) return;
+    setExportingArchive(format);
+    try {
+      if (format === 'md') {
+        const allEntries = await fetchMyDiaryEntries(user.id);
+        const markdown = buildDiaryMarkdown(user.displayName, allEntries);
+        downloadTextFile(
+          `goc-rieng-ky-niem-${getTodayIsoDate()}.md`,
+          markdown,
+          'text/markdown;charset=utf-8'
+        );
+        showToast(`Đã xuất ${allEntries.length} bài viết ra tệp Markdown (.MD).`, 'success');
+      } else {
+        const data = await exportMyAccountData(user);
+        downloadTextFile(
+          `goc-rieng-sao-luu-${getTodayIsoDate()}.json`,
+          JSON.stringify(data, null, 2),
+          'application/json;charset=utf-8'
+        );
+        showToast('Đã tải xuống bản sao lưu dữ liệu (.JSON).', 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể xuất dữ liệu nhật ký.', 'error');
+    } finally {
+      setExportingArchive(null);
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -295,60 +488,109 @@ export function MemoriesPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <div
-            role="tablist"
-            aria-label="Chế độ xem kỷ niệm"
-            className="inline-flex items-center p-1 rounded-xl bg-[#EBF0ED] dark:bg-[#19201E] border site-hairline"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'timeline'}
-              onClick={() => setViewMode('timeline')}
-              className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                viewMode === 'timeline'
-                  ? 'text-[#18221E] dark:text-[#EEF3F0]'
-                  : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
-              }`}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!isVaultLocked && (
+            <div
+              role="tablist"
+              aria-label="Chế độ xem kỷ niệm"
+              className="inline-flex items-center p-1 rounded-xl bg-[#EBF0ED] dark:bg-[#19201E] border site-hairline"
             >
-              {viewMode === 'timeline' && (
-                <motion.span
-                  layoutId="memories-view-pill"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
-                />
-              )}
-              <List className="w-3.5 h-3.5 relative z-10" />
-              <span className="relative z-10">Dòng thời gian</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'calendar'}
-              onClick={() => setViewMode('calendar')}
-              className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                viewMode === 'calendar'
-                  ? 'text-[#18221E] dark:text-[#EEF3F0]'
-                  : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
-              }`}
-            >
-              {viewMode === 'calendar' && (
-                <motion.span
-                  layoutId="memories-view-pill"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
-                />
-              )}
-              <Calendar className="w-3.5 h-3.5 relative z-10" />
-              <span className="relative z-10">Lịch tháng</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'timeline'}
+                onClick={() => setViewMode('timeline')}
+                className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  viewMode === 'timeline'
+                    ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                    : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+                }`}
+              >
+                {viewMode === 'timeline' && (
+                  <motion.span
+                    layoutId="memories-view-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                  />
+                )}
+                <List className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Dòng thời gian</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'calendar'}
+                onClick={() => setViewMode('calendar')}
+                className={`relative px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  viewMode === 'calendar'
+                    ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                    : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+                }`}
+              >
+                {viewMode === 'calendar' && (
+                  <motion.span
+                    layoutId="memories-view-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                  />
+                )}
+                <Calendar className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Lịch tháng</span>
+              </button>
+            </div>
+          )}
 
-          <RefreshButton
-            onRefresh={() => fetchMemories(false, { throwOnError: true })}
-            ariaLabel="Làm mới danh sách kỷ niệm"
-          />
+          {user && !isVaultLocked && (
+            <>
+              {hasPin && (
+                <button
+                  type="button"
+                  onClick={handleLockNow}
+                  className="px-3 py-2 min-h-[40px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  title="Khóa tạm Kỷ niệm ngay lập tức"
+                >
+                  <Lock className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                  <span>Khóa ngay</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={openPinConfigModal}
+                className="px-3 py-2 min-h-[40px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                <span>{hasPin ? 'Mã PIN' : 'Đặt mã PIN'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingArchive !== null}
+                onClick={() => void handleArchiveExport('md')}
+                className="px-3 py-2 min-h-[40px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                <span>{exportingArchive === 'md' ? 'Đang xuất...' : 'Xuất .MD'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingArchive !== null}
+                onClick={() => void handleArchiveExport('json')}
+                className="px-3 py-2 min-h-[40px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                <span>{exportingArchive === 'json' ? 'Đang xuất...' : 'Sao lưu .JSON'}</span>
+              </button>
+            </>
+          )}
+
+          {!isVaultLocked && (
+            <RefreshButton
+              onRefresh={() => fetchMemories(false, { throwOnError: true })}
+              ariaLabel="Làm mới danh sách kỷ niệm"
+            />
+          )}
           <button
             type="button"
             onClick={() => navigate('diary')}
@@ -358,6 +600,63 @@ export function MemoriesPage() {
           </button>
         </div>
       </div>
+
+      {isVaultLocked ? (
+        <section className="site-paper-sheet rounded-2xl border p-6 sm:p-10 max-w-lg mx-auto text-center space-y-5">
+          <div className="w-14 h-14 rounded-2xl bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A] flex items-center justify-center mx-auto">
+            <ShieldCheck className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-serif-display text-2xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+              Kỷ niệm đang được khóa bằng mã PIN
+            </h2>
+            <p className="text-sm text-[#52605A] dark:text-[#9EB0A8]">
+              Nhập mã PIN 4–6 chữ số của bạn trên thiết bị này để mở xem các trang nhật ký.
+            </p>
+          </div>
+
+          <form onSubmit={handleUnlockMemories} className="space-y-3 max-w-xs mx-auto">
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={pinInput}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setPinInput(digitsOnly);
+                if (pinError) setPinError(null);
+              }}
+              placeholder="••••"
+              aria-label="Nhập mã PIN mở khóa Kỷ niệm"
+              className="w-full px-4 py-3 min-h-[48px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-center text-lg tracking-[0.4em] font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
+            />
+            {pinError && (
+              <p className="text-xs text-[#B55654] dark:text-[#E58E87]">{pinError}</p>
+            )}
+            <button
+              type="submit"
+              disabled={verifyingPin || pinInput.length < 4}
+              className="w-full px-5 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <Unlock className="w-4 h-4" />
+              <span>{verifyingPin ? 'Đang kiểm tra...' : 'Mở khóa Kỷ niệm'}</span>
+            </button>
+          </form>
+
+          <div className="pt-2 border-t site-hairline">
+            <button
+              type="button"
+              disabled={resettingPin}
+              onClick={() => void handleForgotPinGoogleReset()}
+              className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:text-[#4C7E6D] dark:hover:text-[#62B89A] hover:underline disabled:opacity-50"
+            >
+              {resettingPin ? 'Đang xác thực Google...' : 'Quên mã PIN? Xác thực Google để gỡ khóa'}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
 
       {/* On This Day Spotlight */}
       {onThisDayEntries.length > 0 && (
@@ -950,11 +1249,13 @@ export function MemoriesPage() {
       )}
         </motion.div>
       </AnimatePresence>
+        </>
+      )}
       </div>
 
       {/* Electronic Book Reading Modal */}
       <AnimatePresence>
-        {readingEntry && (
+        {readingEntry && !isVaultLocked && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1150,6 +1451,175 @@ export function MemoriesPage() {
               </div>
                 </>
               )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* PIN Configuration Modal */}
+      <AnimatePresence>
+        {showPinModal && user && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => setShowPinModal(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.985 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#19201E] border site-hairline p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-7 shadow-xl shadow-black/15 space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3 pb-4 border-b site-hairline">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A] flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                      {hasPin ? 'Quản lý mã PIN Kỷ niệm' : 'Đặt mã PIN bảo vệ Kỷ niệm'}
+                    </h2>
+                    <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                      Khóa cục bộ trên trình duyệt này bằng mã 4–6 chữ số.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPinModal(false)}
+                  className="p-2 rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                  aria-label="Đóng cửa sổ mã PIN"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {hasPin && (
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinMode('change');
+                      setPinModalError(null);
+                    }}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                      pinMode === 'change'
+                        ? 'bg-white dark:bg-[#24302C] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                        : 'text-[#52605A] dark:text-[#9EB0A8]'
+                    }`}
+                  >
+                    Đổi mã PIN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinMode('remove');
+                      setPinModalError(null);
+                    }}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                      pinMode === 'remove'
+                        ? 'bg-white dark:bg-[#24302C] text-[#B55654] dark:text-[#E58E87] shadow-xs'
+                        : 'text-[#52605A] dark:text-[#9EB0A8]'
+                    }`}
+                  >
+                    Gỡ mã PIN
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitPinModal} className="space-y-3.5">
+                {(pinMode === 'change' || pinMode === 'remove') && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                      Mã PIN hiện tại
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={6}
+                      value={currentPinInput}
+                      onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Nhập mã PIN hiện tại..."
+                      className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums tracking-widest text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
+                    />
+                  </div>
+                )}
+
+                {pinMode !== 'remove' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                        {pinMode === 'change' ? 'Mã PIN mới (4–6 chữ số)' : 'Mã PIN (4–6 chữ số)'}
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={6}
+                        value={newPinInput}
+                        onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Ví dụ: 2409"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums tracking-widest text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                        Xác nhận lại mã PIN
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={6}
+                        value={confirmPinInput}
+                        onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Nhập lại mã PIN..."
+                        className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums tracking-widest text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {pinModalError && (
+                  <p className="text-xs text-[#B55654] dark:text-[#E58E87]">{pinModalError}</p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPinModal(false)}
+                    className="px-4 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPinModal}
+                    className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-medium text-white disabled:opacity-50 transition-colors ${
+                      pinMode === 'remove'
+                        ? 'bg-[#B55654] hover:bg-[#A54B49]'
+                        : 'site-btn-primary'
+                    }`}
+                  >
+                    {savingPinModal
+                      ? 'Đang lưu...'
+                      : pinMode === 'remove'
+                        ? 'Gỡ mã PIN'
+                        : pinMode === 'change'
+                          ? 'Cập nhật PIN'
+                          : 'Bật khóa PIN'}
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}

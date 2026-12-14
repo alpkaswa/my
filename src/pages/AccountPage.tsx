@@ -15,8 +15,10 @@ import {
   Mic,
   Smartphone,
 } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { deleteUser, reauthenticateWithPopup } from 'firebase/auth';
 import { useApp } from '../contexts/AppContext';
+import { buildDiaryMarkdown, downloadTextFile } from '../lib/diaryExport';
 import { auth, googleProvider } from '../lib/firebase';
 import { deleteMediaAssetFromFirestore } from '../lib/firebaseMedia';
 import {
@@ -99,10 +101,9 @@ export function AccountPage() {
     }
   };
 
-  const handleDownloadExport = async (format: 'txt' | 'json') => {
+  const handleDownloadExport = async (format: 'txt' | 'md' | 'json') => {
     try {
       const data = await exportMyAccountData(user);
-      let blob: Blob;
       if (format === 'txt') {
         const lines: string[] = [
           `GÓC RIÊNG – NHẬT KÝ CÁ NHÂN (${data.user.displayName})`,
@@ -124,24 +125,28 @@ export function AccountPage() {
           lines.push('----------------------------------------------------');
           lines.push('');
         }
-        blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+        downloadTextFile(
+          'goc-rieng-nhat-ky.txt',
+          lines.join('\n'),
+          'text/plain;charset=utf-8'
+        );
+      } else if (format === 'md') {
+        const md = buildDiaryMarkdown(data.user.displayName, data.diaryEntries, data.exportedAt);
+        downloadTextFile('goc-rieng-nhat-ky.md', md, 'text/markdown;charset=utf-8');
       } else {
-        blob = new Blob([JSON.stringify(data, null, 2)], {
-          type: 'application/json;charset=utf-8',
-        });
+        downloadTextFile(
+          'goc-rieng-sao-luu.json',
+          JSON.stringify(data, null, 2),
+          'application/json;charset=utf-8'
+        );
       }
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download =
-        format === 'txt' ? 'goc-rieng-nhat-ky.txt' : 'goc-rieng-sao-luu.json';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
       showToast(
-        format === 'txt' ? 'Đã xuất nhật ký thành tệp văn bản.' : 'Đã tải xuống bản sao lưu JSON.',
+        format === 'txt'
+          ? 'Đã xuất nhật ký thành tệp văn bản (.TXT).'
+          : format === 'md'
+            ? 'Đã xuất nhật ký thành tệp Markdown (.MD).'
+            : 'Đã tải xuống bản sao lưu JSON.',
         'success'
       );
     } catch (err) {
@@ -567,6 +572,15 @@ export function AccountPage() {
           >
             <FileText className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
             <span>Xuất nhật ký (.TXT)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDownloadExport('md')}
+            className="px-4 py-2.5 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-sm font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2 transition-colors"
+          >
+            <BookOpen className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+            <span>Xuất Markdown (.MD)</span>
           </button>
 
           <button

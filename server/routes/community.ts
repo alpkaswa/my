@@ -348,8 +348,10 @@ communityRouter.get('/posts/:id', optionalAuth, (req: AuthenticatedRequest, res:
     id: c.id,
     entryId: c.entry_id,
     userId: c.user_id,
+    parentCommentId: null,
     content: c.content,
     createdAt: c.created_at,
+    updatedAt: c.created_at,
     likesCount: c.likes_count || 0,
     likedByMe: likedCommentsSet.has(c.id),
     author: {

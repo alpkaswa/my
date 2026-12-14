@@ -15,11 +15,13 @@ import {
   Mic,
   Maximize2,
   Minimize2,
+  Sparkles,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { getTodayIsoDate } from '../lib/api';
 import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { uploadImageAssetToFirestore } from '../lib/firebaseMedia';
+import { getCachedWeatherForecast, getSavedWeatherPreference } from '../lib/weatherApi';
 import {
   deleteCurrentDraft,
   deleteDiaryEntry,
@@ -77,6 +79,10 @@ export function DiaryEditorPage() {
     setDiaryPrefill,
     navigate,
     bumpCommunityVersion,
+    currentTrack,
+    isPlaying,
+    currentAmbientTrack,
+    ambientIsPlaying,
     showToast,
     confirmAction,
   } = useApp();
@@ -605,23 +611,83 @@ export function DiaryEditorPage() {
           </p>
         </div>
 
-        {/* Date Picker & Title */}
+        {/* Date Picker & Writing Context Snapshot */}
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <label
-              htmlFor="diary-date"
-              className="inline-flex items-center gap-2 text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]"
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                htmlFor="diary-date"
+                className="inline-flex items-center gap-2 text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]"
+              >
+                <Calendar className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
+                <span>Ngày viết:</span>
+              </label>
+              <input
+                id="diary-date"
+                type="date"
+                value={entryDate}
+                onChange={(e) => setEntryDate(e.target.value)}
+                className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const now = new Date();
+                const hour = now.getHours();
+                const periodLabel =
+                  hour >= 5 && hour < 9
+                    ? 'Sáng sớm'
+                    : hour >= 9 && hour < 12
+                      ? 'Buổi sáng'
+                      : hour >= 12 && hour < 14
+                        ? 'Buổi trưa'
+                        : hour >= 14 && hour < 18
+                          ? 'Buổi chiều'
+                          : hour >= 18 && hour < 22
+                            ? 'Buổi tối'
+                            : 'Đêm muộn';
+                const timeStr = `${String(hour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                const parts: string[] = [`${periodLabel} (${timeStr})`];
+
+                const cachedWeather = getCachedWeatherForecast(getSavedWeatherPreference());
+                if (cachedWeather?.weather) {
+                  const w = cachedWeather.weather;
+                  parts.push(
+                    `${w.location.name}: ${Math.round(w.current.temperature)}°C, ${w.current.conditionLabel.toLowerCase()}`
+                  );
+                }
+
+                if (isPlaying && currentTrack) {
+                  parts.push(
+                    `Đang nghe: ${currentTrack.title}${currentTrack.artist ? ` – ${currentTrack.artist}` : ''}`
+                  );
+                }
+                if (ambientIsPlaying && currentAmbientTrack) {
+                  parts.push(`Âm thanh nền: ${currentAmbientTrack.title}`);
+                }
+
+                const snapshotLine = `🌿 ${parts.join(' · ')}`;
+                const nextContent = !content.trim()
+                  ? `${snapshotLine}\n\n`
+                  : `${content.replace(/\s+$/, '')}\n\n${snapshotLine}\n\n`;
+                setContent(nextContent);
+                showToast('Đã chèn bối cảnh hiện tại vào trang viết.', 'info');
+                requestAnimationFrame(() => {
+                  const el = contentTextareaRef.current;
+                  if (el) {
+                    el.focus();
+                    const len = nextContent.length;
+                    el.setSelectionRange(len, len);
+                  }
+                });
+              }}
+              className="px-3.5 py-2 min-h-[38px] rounded-xl border site-hairline bg-[#F6F8F7] dark:bg-[#141A18] hover:border-[#4C7E6D] dark:hover:border-[#62B89A] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 transition-colors"
             >
-              <Calendar className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
-              <span>Ngày viết:</span>
-            </label>
-            <input
-              id="diary-date"
-              type="date"
-              value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm font-mono-nums text-[#18221E] dark:text-[#EEF3F0] focus:outline-none focus:border-[#4C7E6D]"
-            />
+              <Sparkles className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+              <span>Chèn bối cảnh hôm nay</span>
+            </button>
           </div>
 
           <input
