@@ -908,7 +908,7 @@ export function CommunityPage() {
       {/* Desktop 2-Column Reading Canvas */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
         {/* Story Stream */}
-        <div className="lg:col-span-8">
+        <div className={user?.role === 'admin' ? 'lg:col-span-8' : 'lg:col-span-12'}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={`${tab}-${page}-${loading ? 'loading' : feedError && posts.length === 0 ? 'error' : posts.length === 0 ? 'empty' : 'list'}`}
@@ -1238,8 +1238,9 @@ export function CommunityPage() {
           </AnimatePresence>
         </div>
 
-        {/* Sticky Editorial Reading Rail (Desktop; 2-col on Tablet) */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
+        {/* Sticky Editorial Reading Rail (Admin only) */}
+        {user?.role === 'admin' && (
+          <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
           <div className="site-paper-sheet rounded-2xl border p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5">
             <div>
               <h2 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0]">
@@ -1360,8 +1361,9 @@ export function CommunityPage() {
                 Hãy bình luận lịch sự và tôn trọng câu chuyện của nhau.
               </p>
             </div>
-          </div>
-        </aside>
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* Post Reading & Comments Modal */}
