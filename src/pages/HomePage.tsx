@@ -21,6 +21,8 @@ import { useApp } from '../contexts/AppContext';
 import { formatVietnameseDateFull } from '../lib/api';
 import { getFriendlyFirebaseErrorMessage } from '../lib/firebase';
 import { fetchCommunityFeed, fetchMyDiaryEntries } from '../lib/firebaseService';
+import heroCalmRoom from '../assets/images/hero_calm_room_1796570445553.webp';
+import musicCalmCorner from '../assets/images/music_calm_corner_1796570445624.webp';
 import {
   DAILY_QUOTES,
   getQuoteForDate,
@@ -384,7 +386,7 @@ export function HomePage() {
           >
             <div className="aspect-4/3 w-full rounded-2xl overflow-hidden border site-hairline shadow-md shadow-black/6 dark:shadow-black/30">
               <StaticEditorialImage
-                src="/src/assets/images/hero_calm_room_1796570445553.webp"
+                src={heroCalmRoom}
                 alt="Góc bàn viết nhật ký buổi sáng"
                 className="w-full h-full object-cover"
                 fallbackTitle={branding.siteName}
@@ -406,7 +408,7 @@ export function HomePage() {
                 />
               ) : (
                 <StaticEditorialImage
-                  src="/src/assets/images/music_calm_corner_1796570445624.webp"
+                  src={musicCalmCorner}
                   alt="Góc nghe nhạc thư giãn"
                   className="w-full h-full object-cover"
                 />

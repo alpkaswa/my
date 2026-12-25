@@ -5,6 +5,7 @@ import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { StaticEditorialImage } from './AuthMedia';
 import { BrandLogo } from './BrandLogo';
+import heroCalmRoom from '../assets/images/hero_calm_room_1796570445553.webp';
 
 export function AuthGateModal() {
   const {
@@ -96,7 +97,7 @@ export function AuthGateModal() {
           >
             <div className="hidden md:flex md:col-span-5 relative min-h-[440px] flex-col justify-end">
               <StaticEditorialImage
-                src="/src/assets/images/hero_calm_room_1796570445553.webp"
+                src={heroCalmRoom}
                 alt="Góc viết nhật ký yên bình"
                 className="absolute inset-0 w-full h-full object-cover"
               />

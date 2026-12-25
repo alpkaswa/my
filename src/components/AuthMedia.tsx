@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { fetchMediaImageUrl } from '../lib/firebaseMedia';
+import defaultAvatarCalm from '../assets/images/default_avatar_calm_1796570446601.webp';
 
 interface ProtectedImageProps {
   mediaId: string;
@@ -118,7 +119,7 @@ export function UserAvatar({
         />
       ) : (
         <StaticEditorialImage
-          src="/src/assets/images/default_avatar_calm_1796570446601.webp"
+          src={defaultAvatarCalm}
           alt={name}
           className="w-full h-full object-cover"
         />

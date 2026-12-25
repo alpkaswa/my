@@ -4,6 +4,12 @@ import { ChevronLeft, ChevronRight, Maximize2, PenLine, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { StaticEditorialImage } from './AuthMedia';
+import chillRainyWindow from '../assets/images/chill_rainy_window_1796899813295.webp';
+import chillMorningDesk from '../assets/images/chill_morning_desk_1796899813139.webp';
+import chillEveningLamp from '../assets/images/chill_evening_lamp_1796899815636.webp';
+import chillGardenTea from '../assets/images/chill_garden_tea_1796899815257.webp';
+import chillSunsetBalcony from '../assets/images/chill_sunset_balcony_1796899817118.webp';
+import chillMistyForest from '../assets/images/chill_misty_forest_1796899818436.webp';
 
 type ChillCategory = 'all' | 'morning' | 'rain_tea' | 'twilight';
 
@@ -21,7 +27,7 @@ export interface ChillPhotoItem {
 const CHILL_PHOTOS: ChillPhotoItem[] = [
   {
     id: 'rainy-window',
-    src: '/src/assets/images/chill_rainy_window_1796899813295.webp',
+    src: chillRainyWindow,
     title: 'Khung cửa sổ ngày mưa',
     moodLabel: 'Tĩnh lặng',
     setting: 'Trà ấm · Sổ tay linen',
@@ -31,7 +37,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'morning-desk',
-    src: '/src/assets/images/chill_morning_desk_1796899813139.webp',
+    src: chillMorningDesk,
     title: 'Nắng sớm bên bàn gỗ',
     moodLabel: 'Trong trẻo',
     setting: 'Ánh sáng tự nhiên · Lá khuynh diệp',
@@ -41,7 +47,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'evening-lamp',
-    src: '/src/assets/images/chill_evening_lamp_1796899815636.webp',
+    src: chillEveningLamp,
     title: 'Ánh đèn giấy cuối ngày',
     moodLabel: 'Ấm áp',
     setting: 'Đèn giấy · Đĩa than · Góc đọc sách',
@@ -51,7 +57,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'garden-tea',
-    src: '/src/assets/images/chill_garden_tea_1796899815257.webp',
+    src: chillGardenTea,
     title: 'Hiên vườn sau cơn mưa',
     moodLabel: 'An yên',
     setting: 'Hiên gỗ · Ấm gốm · Rừng trúc',
@@ -61,7 +67,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'sunset-balcony',
-    src: '/src/assets/images/chill_sunset_balcony_1796899817118.webp',
+    src: chillSunsetBalcony,
     title: 'Ban công chiều hoàng hôn',
     moodLabel: 'Thư thái',
     setting: 'Nắng mật · Cây xanh · Gió nhẹ',
@@ -71,7 +77,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'misty-forest',
-    src: '/src/assets/images/chill_misty_forest_1796899818436.webp',
+    src: chillMistyForest,
     title: 'Lối mòn rừng thông sớm',
     moodLabel: 'Khoan thai',
     setting: 'Sương mai · Tia nắng · Rêu xanh',

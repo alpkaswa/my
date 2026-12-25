@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import emptyMemoriesBotanical from '../assets/images/empty_memories_botanical_1796570446116.webp';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Search,
@@ -1041,7 +1042,7 @@ export function MemoriesPage() {
         <div className="site-paper-sheet rounded-2xl border p-8 sm:p-12 text-center">
           <div className="max-w-xs mx-auto aspect-4/3 rounded-2xl overflow-hidden border site-hairline mb-6">
             <StaticEditorialImage
-              src="/src/assets/images/empty_memories_botanical_1796570446116.webp"
+              src={emptyMemoriesBotanical}
               alt="Kỷ niệm đang chờ được lưu giữ"
               className="w-full h-full object-cover"
             />
