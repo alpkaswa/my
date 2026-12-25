@@ -17,8 +17,52 @@ console.warn = (...args: unknown[]) => {
   originalConsoleWarn(...args);
 };
 
+const CHUNK_RELOAD_KEY = 'gocrieng_chunk_reload_at';
+
+function recoverFromStaleBundle(): void {
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+    if (Date.now() - last < 15_000) return;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch {
+    // ignore storage errors
+  }
+
+  const cleanAndReload = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {
+      // ignore cleanup failures
+    }
+    window.location.reload();
+  };
+  void cleanAndReload();
+}
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  recoverFromStaleBundle();
+});
+
 try {
-  registerSW({ immediate: true });
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        void registration.update().catch(() => {});
+      }
+    },
+    onRegisterError() {
+      // Service worker registration is optional in restricted environments
+    },
+  });
 } catch {
   // Service worker registration is best-effort in restricted iframes
 }

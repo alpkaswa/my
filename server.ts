@@ -169,14 +169,21 @@ async function startServer() {
         index: false,
         setHeaders(res, filePath) {
           if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
           }
         },
       })
     );
 
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+    const STATIC_ASSET_EXT_RE =
+      /\.(?:js|mjs|css|map|png|jpe?g|webp|svg|ico|woff2?|ttf|json|webmanifest)$/i;
+
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/') || STATIC_ASSET_EXT_RE.test(req.path)) {
+        res.status(404).type('text/plain').send('Asset not found');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (renderedIndexHtml) {
         res.type('html').send(renderedIndexHtml);
         return;
