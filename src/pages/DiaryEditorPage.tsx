@@ -16,6 +16,12 @@ import {
   Maximize2,
   Minimize2,
   Sparkles,
+  Timer,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { getTodayIsoDate } from '../lib/api';
@@ -26,6 +32,7 @@ import {
   deleteCurrentDraft,
   deleteDiaryEntry,
   fetchCurrentDraft,
+  fetchMyCloseFriendIds,
   fetchMyDiaryEntries,
   fetchMyDiaryEntry,
   saveCurrentDraft,
@@ -41,6 +48,7 @@ import {
 } from '../shared/moods';
 import { DIARY_WRITING_PROMPTS, isLikelyTestNoiseEntry } from '../shared/contentFilter';
 import { ProtectedImage } from '../components/AuthMedia';
+import { CloseFriendsManagerModal } from '../components/SocialYouthFeatures';
 
 const VISIBILITY_OPTIONS: {
   id: PostVisibility;
@@ -55,6 +63,12 @@ const VISIBILITY_OPTIONS: {
     icon: Globe2,
   },
   {
+    id: 'friends',
+    label: 'Bạn thân',
+    desc: 'Chỉ danh sách Bạn thân bạn chọn mới xem được',
+    icon: Users,
+  },
+  {
     id: 'private',
     label: 'Riêng tư',
     desc: 'Chỉ mình bạn xem được trong Kỷ niệm',
@@ -67,6 +81,36 @@ const VISIBILITY_OPTIONS: {
     icon: FileEdit,
   },
 ];
+
+const FOCUS_PRESET_MINUTES = [5, 10, 15, 25] as const;
+
+function playSoftFocusChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [528, 660].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.22;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.04, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.75);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.8);
+    });
+    window.setTimeout(() => void ctx.close().catch(() => {}), 1400);
+  } catch {
+    // Ignore browser audio restrictions
+  }
+}
 
 export function DiaryEditorPage() {
   const {
@@ -101,10 +145,17 @@ export function DiaryEditorPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
-  const [restoredDraftVis, setRestoredDraftVis] = useState<'private' | 'draft' | null>(null);
+  const [restoredDraftVis, setRestoredDraftVis] = useState<'friends' | 'private' | 'draft' | null>(null);
+  const [closeFriendIds, setCloseFriendIds] = useState<string[]>([]);
+  const [closeFriendsModalOpen, setCloseFriendsModalOpen] = useState(false);
   const [recentList, setRecentList] = useState<DiaryEntry[]>([]);
   const [showPrompts, setShowPrompts] = useState(true);
   const [zenMode, setZenMode] = useState(false);
+  const [focusTimerOpen, setFocusTimerOpen] = useState(false);
+  const [focusMinutes, setFocusMinutes] = useState<number>(10);
+  const [focusSecondsLeft, setFocusSecondsLeft] = useState<number>(10 * 60);
+  const [focusRunning, setFocusRunning] = useState(false);
+  const [focusChimeOn, setFocusChimeOn] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -115,10 +166,24 @@ export function DiaryEditorPage() {
   const prefillDateRef = useRef(prefillDate);
   prefillDateRef.current = prefillDate;
 
+  useEffect(() => {
+    if (!focusRunning) return;
+    const timer = window.setInterval(() => {
+      setFocusSecondsLeft((prev) => {
+        if (prev > 1) return prev - 1;
+        setFocusRunning(false);
+        if (focusChimeOn) playSoftFocusChime();
+        showToast('Đã hoàn thành phiên tập trung viết bài.', 'success');
+        return 0;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [focusChimeOn, focusRunning, showToast]);
+
   const loadRecent = async () => {
     if (!user) return;
     try {
-      const list = await fetchMyDiaryEntries(user.id);
+      const list = await fetchMyDiaryEntries(user.id, { maxCount: 10 });
       setRecentList(list.filter((e) => !isLikelyTestNoiseEntry(e)).slice(0, 6));
     } catch {
       // Ignore
@@ -201,7 +266,14 @@ export function DiaryEditorPage() {
           }
         }
         if (activePrefillDate) setPrefillDate(null);
-        await loadRecent();
+        await Promise.all([
+          loadRecent(),
+          fetchMyCloseFriendIds(user.id)
+            .then((ids) => {
+              if (active) setCloseFriendIds(ids);
+            })
+            .catch(() => {}),
+        ]);
       } catch (err) {
         showToast(
           getFriendlyFirebaseErrorMessage(err, 'Không thể tải trình soạn thảo.'),
@@ -373,6 +445,7 @@ export function DiaryEditorPage() {
         tags,
         images,
         visibility,
+        allowedViewerIds: visibility === 'friends' ? closeFriendIds : undefined,
         isFavorite: editEntryId ? editIsFavorite : false,
       });
 
@@ -386,9 +459,11 @@ export function DiaryEditorPage() {
         showToast(
           visibility === 'public'
             ? 'Bài viết đã được chia sẻ lên Cộng đồng.'
-            : visibility === 'draft'
-              ? 'Đã lưu vào Bản nháp cá nhân.'
-              : 'Đã lưu nhật ký riêng tư.',
+            : visibility === 'friends'
+              ? 'Bài viết đã được chia sẻ với Bạn thân.'
+              : visibility === 'draft'
+                ? 'Đã lưu vào Bản nháp cá nhân.'
+                : 'Đã lưu nhật ký riêng tư.',
           'success'
         );
       }
@@ -457,6 +532,9 @@ export function DiaryEditorPage() {
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 180));
   const activeVis = VISIBILITY_OPTIONS.find((v) => v.id === visibility) || VISIBILITY_OPTIONS[0];
   const ActiveVisIcon = activeVis.icon;
+  const focusClockText = `${String(Math.floor(focusSecondsLeft / 60)).padStart(2, '0')}:${String(
+    focusSecondsLeft % 60
+  ).padStart(2, '0')}`;
 
   if (loading) {
     return (
@@ -475,7 +553,7 @@ export function DiaryEditorPage() {
         onSubmit={handleSaveEntry}
         className={`${
           zenMode ? 'lg:col-span-12 max-w-3xl mx-auto w-full' : 'lg:col-span-8'
-        } site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-9 space-y-5 sm:space-y-6 transition-all`}
+        } site-paper-sheet rounded-2xl border p-4 sm:p-7 lg:p-9 space-y-5 sm:space-y-6`}
       >
         {/* Top bar inside editor */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b site-hairline">
@@ -511,6 +589,22 @@ export function DiaryEditorPage() {
 
             <button
               type="button"
+              onClick={() => setFocusTimerOpen((v) => !v)}
+              className={`px-3 py-2 min-h-[40px] rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                focusRunning || focusTimerOpen
+                  ? 'border-[#4C7E6D] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#4C7E6D] dark:text-[#62B89A]'
+                  : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+              }`}
+              title="Đồng hồ đếm ngược giúp tập trung viết bài"
+            >
+              <Timer className="w-3.5 h-3.5" />
+              <span className={focusRunning ? 'font-mono-nums' : ''}>
+                {focusRunning ? focusClockText : 'Hẹn giờ viết'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigate('voice')}
               className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
@@ -532,11 +626,113 @@ export function DiaryEditorPage() {
           </div>
         </div>
 
+        <AnimatePresence initial={false}>
+          {focusTimerOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]">
+                    Phiên tĩnh tâm:
+                  </span>
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EBF0ED] dark:bg-[#1D2421]">
+                    {FOCUS_PRESET_MINUTES.map((mins) => {
+                      const active = focusMinutes === mins;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => {
+                            setFocusRunning(false);
+                            setFocusMinutes(mins);
+                            setFocusSecondsLeft(mins * 60);
+                          }}
+                          className={`px-2.5 py-1 min-h-[30px] rounded-md text-xs font-mono-nums transition-colors ${
+                            active
+                              ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] font-medium shadow-xs'
+                              : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
+                          }`}
+                        >
+                          {mins}p
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <span className="font-mono-nums text-base font-semibold text-[#18221E] dark:text-[#EEF3F0] px-1">
+                    {focusClockText}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (focusSecondsLeft === 0) {
+                        setFocusSecondsLeft(focusMinutes * 60);
+                      }
+                      setFocusRunning((v) => !v);
+                    }}
+                    className="px-3 py-1.5 min-h-[34px] rounded-lg site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {focusRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{focusRunning ? 'Tạm dừng' : 'Bắt đầu'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFocusRunning(false);
+                      setFocusSecondsLeft(focusMinutes * 60);
+                    }}
+                    className="p-2 min-w-[34px] min-h-[34px] rounded-lg border site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] flex items-center justify-center"
+                    aria-label="Đặt lại đồng hồ"
+                    title="Đặt lại"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFocusChimeOn((v) => !v)}
+                    className={`p-2 min-w-[34px] min-h-[34px] rounded-lg border site-hairline flex items-center justify-center transition-colors ${
+                      focusChimeOn
+                        ? 'text-[#4C7E6D] dark:text-[#62B89A] bg-[#EAF2EE]/70 dark:bg-[#1D2C27]'
+                        : 'text-[#52605A] dark:text-[#9EB0A8]'
+                    }`}
+                    aria-label={focusChimeOn ? 'Tắt chuông báo hết giờ' : 'Bật chuông báo hết giờ'}
+                    title={focusChimeOn ? 'Đang bật chuông nhẹ' : 'Đã tắt chuông'}
+                  >
+                    {focusChimeOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFocusTimerOpen(false)}
+                    className="p-2 min-w-[34px] min-h-[34px] rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] flex items-center justify-center"
+                    aria-label="Ẩn thanh hẹn giờ"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {restoredDraftVis && !editEntryId && (
           <div className="rounded-xl border border-[#D4E6DD] dark:border-[#244337] bg-[#F1F7F4] dark:bg-[#14221D] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#18221E] dark:text-[#EEF3F0]">
             <span>
               Đã khôi phục bản nháp trước đó (đang ở chế độ{' '}
-              <strong>{restoredDraftVis === 'draft' ? 'Bản nháp' : 'Riêng tư'}</strong> nên chưa hiển thị trên Cộng đồng).
+              <strong>
+                {restoredDraftVis === 'draft'
+                  ? 'Bản nháp'
+                  : restoredDraftVis === 'friends'
+                    ? 'Bạn thân'
+                    : 'Riêng tư'}
+              </strong>{' '}
+              nên chưa hiển thị trên Cộng đồng công khai).
             </span>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -562,53 +758,75 @@ export function DiaryEditorPage() {
         )}
 
         {/* Clean Inline Segmented Visibility Selector */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b site-hairline">
-          <div
-            role="radiogroup"
-            aria-label="Chế độ hiển thị bài viết"
-            className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-xl bg-[#EBF0ED] dark:bg-[#111615] p-1 border site-hairline w-full sm:w-auto sm:self-start"
-          >
-            {VISIBILITY_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const selected = visibility === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => {
-                    setVisibility(opt.id);
-                    if (opt.id === 'public') setRestoredDraftVis(null);
-                  }}
-                  className={`relative px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    selected
-                      ? 'text-[#18221E] dark:text-[#EEF3F0]'
-                      : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
-                  }`}
-                >
-                  {selected && (
-                    <motion.span
-                      layoutId="diary-visibility-pill"
-                      transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
-                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#222B28] shadow-xs"
-                    />
-                  )}
-                  <Icon
-                    className={`relative z-10 w-3.5 h-3.5 ${
-                      selected ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''
+        <div className="space-y-3 pb-5 border-b site-hairline">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              role="radiogroup"
+              aria-label="Chế độ hiển thị bài viết"
+              className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-xl bg-[#EBF0ED] dark:bg-[#111615] p-1 border site-hairline w-full sm:w-auto sm:self-start"
+            >
+              {VISIBILITY_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const selected = visibility === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      setVisibility(opt.id);
+                      if (opt.id === 'public') setRestoredDraftVis(null);
+                    }}
+                    className={`relative px-2.5 sm:px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                      selected
+                        ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                        : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                     }`}
-                  />
-                  <span className="relative z-10">{opt.label}</span>
-                </button>
-              );
-            })}
+                  >
+                    {selected && (
+                      <motion.span
+                        layoutId="diary-visibility-pill"
+                        transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
+                        className="absolute inset-0 rounded-lg bg-white dark:bg-[#222B28] shadow-xs"
+                      />
+                    )}
+                    <Icon
+                      className={`relative z-10 w-3.5 h-3.5 ${
+                        selected ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''
+                      }`}
+                    />
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
+              <ActiveVisIcon className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+              <span>{activeVis.desc}</span>
+            </p>
           </div>
 
-          <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] inline-flex items-center gap-1.5">
-            <ActiveVisIcon className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
-            <span>{activeVis.desc}</span>
-          </p>
+          {visibility === 'friends' && (
+            <div className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[#52605A] dark:text-[#9EB0A8]">
+                Hiện có{' '}
+                <strong className="font-mono-nums text-[#18221E] dark:text-[#EEF3F0]">
+                  {closeFriendIds.length}
+                </strong>{' '}
+                người trong danh sách Bạn thân của bạn.
+              </span>
+              <button
+                type="button"
+                onClick={() => setCloseFriendsModalOpen(true)}
+                className="px-3 py-1.5 min-h-[34px] rounded-lg border site-hairline bg-white dark:bg-[#19201E] text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EAF2EE] dark:hover:bg-[#1D2C27] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Chọn Bạn thân</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Date Picker & Writing Context Snapshot */}
@@ -832,7 +1050,7 @@ export function DiaryEditorPage() {
             <button
               type="submit"
               disabled={saving}
-              className="w-full sm:w-auto justify-center px-6 py-2.5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-60"
+              className="w-full sm:w-auto justify-center px-6 py-2.5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
               <span>
@@ -842,9 +1060,11 @@ export function DiaryEditorPage() {
                     ? 'Cập nhật bài viết'
                     : visibility === 'public'
                       ? 'Đăng bài công khai'
-                      : visibility === 'draft'
-                        ? 'Lưu bản nháp'
-                        : 'Lưu nhật ký riêng tư'}
+                      : visibility === 'friends'
+                        ? 'Chia sẻ với Bạn thân'
+                        : visibility === 'draft'
+                          ? 'Lưu bản nháp'
+                          : 'Lưu nhật ký riêng tư'}
               </span>
             </button>
           </div>
@@ -887,7 +1107,7 @@ export function DiaryEditorPage() {
                         }
                       : undefined
                   }
-                  className={`px-3 py-2.5 min-h-[42px] rounded-xl border text-left text-xs font-medium flex items-center gap-2 transition-all ${
+                  className={`px-3 py-2.5 min-h-[42px] rounded-xl border text-left text-xs font-medium flex items-center gap-2 transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] ${
                     selected
                       ? 'text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
                       : 'bg-[#F6F8F7] dark:bg-[#111615] site-hairline text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
@@ -1011,9 +1231,11 @@ export function DiaryEditorPage() {
                   <span className="text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8] shrink-0">
                     {item.visibility === 'public'
                       ? 'Công khai'
-                      : item.visibility === 'draft'
-                        ? 'Nháp'
-                        : 'Riêng tư'}
+                      : item.visibility === 'friends'
+                        ? 'Bạn thân'
+                        : item.visibility === 'draft'
+                          ? 'Nháp'
+                          : 'Riêng tư'}
                   </span>
                 </li>
               ))}
@@ -1023,6 +1245,12 @@ export function DiaryEditorPage() {
       </motion.aside>
       )}
       </AnimatePresence>
+
+      <CloseFriendsManagerModal
+        open={closeFriendsModalOpen}
+        onClose={() => setCloseFriendsModalOpen(false)}
+        onSaved={(ids) => setCloseFriendIds(ids)}
+      />
     </div>
   );
 }

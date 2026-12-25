@@ -2,6 +2,7 @@ import { MOOD_MAP, type DiaryEntry } from '../shared/moods';
 
 function formatVisibilityLabel(visibility: DiaryEntry['visibility']): string {
   if (visibility === 'public') return 'Công khai';
+  if (visibility === 'friends') return 'Bạn thân';
   if (visibility === 'draft') return 'Bản nháp';
   return 'Riêng tư';
 }

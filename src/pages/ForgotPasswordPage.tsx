@@ -77,7 +77,7 @@ export function ForgotPasswordPage() {
             type="button"
             disabled={signingIn}
             onClick={handleGoogleLogin}
-            className="flex-1 py-3 px-5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-60"
+            className="flex-1 py-3 px-5 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <span>{signingIn ? 'Đang mở Google...' : 'Đăng nhập bằng Google ngay'}</span>
             <ArrowRight className="w-4 h-4" />

@@ -11,8 +11,13 @@ import type {
 } from '../../src/shared/weather';
 
 const PRIMARY_WEATHER_MODEL = 'gemini-4-hydrogen';
+const SECONDARY_WEATHER_MODEL = 'gemini-helium';
 const FALLBACK_WEATHER_MODEL = 'gemini-3.5-flash-lite';
-const WEATHER_MODEL_CHAIN = [PRIMARY_WEATHER_MODEL, FALLBACK_WEATHER_MODEL] as const;
+const WEATHER_MODEL_CHAIN = [
+  PRIMARY_WEATHER_MODEL,
+  SECONDARY_WEATHER_MODEL,
+  FALLBACK_WEATHER_MODEL,
+] as const;
 
 const LOCATION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const TELEMETRY_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -132,6 +137,20 @@ function formatWaitTimeVi(seconds: number): string {
   return `khoảng ${Math.max(1, Math.ceil(seconds))} giây`;
 }
 
+function isUnavailableOrOverloadError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('deadline_exceeded') ||
+    msg.includes('504') ||
+    msg.includes('500') ||
+    msg.includes('internal')
+  );
+}
+
 function classifyGeminiError(err: unknown): {
   status: number;
   message: string;
@@ -162,6 +181,14 @@ function classifyGeminiError(err: unknown): {
       message: `Hạn mức miễn phí của Gemini AI tạm thời đã hết lượt (${formatWaitTimeVi(retryAfterSeconds)} nữa có thể thử lại). Để tăng hạn mức ổn định, bạn có thể chọn API key có bật thanh toán (billing) trong Settings > Secrets.`,
     };
   }
+  if (isUnavailableOrOverloadError(err)) {
+    return {
+      status: 503,
+      retryAfterSeconds: 45,
+      message:
+        'Dịch vụ Gemini AI đang tạm thời quá tải trong giây lát. Dữ liệu thời tiết thực tế vẫn cập nhật bình thường — vui lòng thử lại sau ít phút.',
+    };
+  }
   return {
     status: 502,
     message: 'Không thể kết nối tới Gemini AI ngay lúc này. Vui lòng thử lại sau.',
@@ -183,7 +210,8 @@ function setModelCooldown(
   fingerprint: string,
   model: string,
   retryAfterSeconds: number,
-  message: string
+  message: string,
+  reason: 'quota' | 'overload' = 'quota'
 ): void {
   const key = `${fingerprint}:${model}`;
   const alreadyCooling = getActiveModelCooldown(fingerprint, model);
@@ -193,7 +221,9 @@ function setModelCooldown(
   });
   if (!alreadyCooling) {
     console.info(
-      `Gemini model "${model}" reached rate/quota limit; pausing calls to this model for ${retryAfterSeconds}s.`
+      reason === 'overload'
+        ? `Gemini model "${model}" temporarily overloaded (503); pausing calls for ${retryAfterSeconds}s and falling back.`
+        : `Gemini model "${model}" reached rate/quota limit; pausing calls to this model for ${retryAfterSeconds}s.`
     );
   }
 }
@@ -730,19 +760,21 @@ async function resolveWeatherAiInsight(
   }
 
   if (availableModels.length === 0) {
-    const primaryCooldown = getActiveModelCooldown(keyState.fingerprint, PRIMARY_WEATHER_MODEL);
-    const fallbackCooldown = getActiveModelCooldown(keyState.fingerprint, FALLBACK_WEATHER_MODEL);
-    const soonest = [primaryCooldown, fallbackCooldown]
+    const soonest = WEATHER_MODEL_CHAIN.map((model) =>
+      getActiveModelCooldown(keyState.fingerprint, model)
+    )
       .filter((item): item is ModelCooldownState => item !== null)
       .sort((a, b) => a.untilMs - b.untilMs)[0];
 
     const remainingSecs = soonest
-      ? Math.max(15, Math.ceil((soonest.untilMs - Date.now()) / 1000))
-      : 120;
+      ? Math.max(10, Math.ceil((soonest.untilMs - Date.now()) / 1000))
+      : 60;
 
     return {
       aiInsight: null,
-      aiError: `Hạn mức miễn phí của Gemini AI tạm thời đã hết lượt (${formatWaitTimeVi(remainingSecs)} nữa có thể thử lại). Để tăng hạn mức ổn định, bạn có thể chọn API key có bật thanh toán (billing) trong Settings > Secrets.`,
+      aiError:
+        soonest?.message ||
+        `Dịch vụ Gemini AI đang tạm bận (${formatWaitTimeVi(remainingSecs)} nữa có thể thử lại). Dữ liệu thời tiết thực tế vẫn cập nhật bình thường.`,
       model: PRIMARY_WEATHER_MODEL,
     };
   }
@@ -783,7 +815,19 @@ async function resolveWeatherAiInsight(
             keyState.fingerprint,
             model,
             classified.retryAfterSeconds ?? 180,
-            classified.message
+            classified.message,
+            'quota'
+          );
+          continue;
+        }
+
+        if (classified.status === 503) {
+          setModelCooldown(
+            keyState.fingerprint,
+            model,
+            classified.retryAfterSeconds ?? 45,
+            classified.message,
+            'overload'
           );
           continue;
         }
@@ -968,17 +1012,20 @@ weatherRouter.post('/ask', async (req: Request, res: Response) => {
     (model) => !getActiveModelCooldown(keyState.fingerprint, model)
   );
   if (availableModels.length === 0) {
-    const primaryCooldown = getActiveModelCooldown(keyState.fingerprint, PRIMARY_WEATHER_MODEL);
-    const fallbackCooldown = getActiveModelCooldown(keyState.fingerprint, FALLBACK_WEATHER_MODEL);
-    const soonest = [primaryCooldown, fallbackCooldown]
+    const soonest = WEATHER_MODEL_CHAIN.map((model) =>
+      getActiveModelCooldown(keyState.fingerprint, model)
+    )
       .filter((item): item is ModelCooldownState => item !== null)
       .sort((a, b) => a.untilMs - b.untilMs)[0];
     const remainingSecs = soonest
-      ? Math.max(15, Math.ceil((soonest.untilMs - Date.now()) / 1000))
-      : 120;
+      ? Math.max(10, Math.ceil((soonest.untilMs - Date.now()) / 1000))
+      : 60;
 
-    res.status(429).json({
-      error: `Hạn mức miễn phí của Gemini AI tạm thời đã hết lượt (${formatWaitTimeVi(remainingSecs)} nữa có thể thử lại). Bạn có thể nâng cấp API key có bật thanh toán (billing) trong Settings > Secrets để tăng hạn mức.`,
+    const isOverload = soonest?.message.includes('quá tải');
+    res.status(isOverload ? 503 : 429).json({
+      error:
+        soonest?.message ||
+        `Dịch vụ Gemini AI đang tạm bận (${formatWaitTimeVi(remainingSecs)} nữa có thể thử lại).`,
     });
     return;
   }
@@ -1043,7 +1090,18 @@ weatherRouter.post('/ask', async (req: Request, res: Response) => {
             keyState.fingerprint,
             model,
             classified.retryAfterSeconds ?? 180,
-            classified.message
+            classified.message,
+            'quota'
+          );
+          continue;
+        }
+        if (classified.status === 503) {
+          setModelCooldown(
+            keyState.fingerprint,
+            model,
+            classified.retryAfterSeconds ?? 45,
+            classified.message,
+            'overload'
           );
           continue;
         }

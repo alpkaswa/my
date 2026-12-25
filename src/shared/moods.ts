@@ -75,9 +75,15 @@ export const SUGGESTED_TAGS = [
 
 export type UserRole = 'member' | 'admin';
 export type UserStatus = 'active' | 'locked';
-export type PostVisibility = 'public' | 'private' | 'draft';
+export type PostVisibility = 'public' | 'friends' | 'private' | 'draft';
 
-export type FontOptionId = 'be-vietnam' | 'lora' | 'playfair' | 'jakarta';
+export type FontOptionId =
+  | 'manrope'
+  | 'source-serif'
+  | 'jakarta'
+  | 'lora'
+  | 'be-vietnam'
+  | 'playfair';
 
 export interface ReadingPreferences {
   fontFamily: FontOptionId;
@@ -85,21 +91,44 @@ export interface ReadingPreferences {
   lineHeight: number; // 1.5 | 1.75 | 2.0
   maxWidth: 'narrow' | 'medium' | 'wide';
   readableMode: boolean;
+  fontVersion?: number;
 }
 
 export const DEFAULT_READING_PREFS: ReadingPreferences = {
-  fontFamily: 'be-vietnam',
+  fontFamily: 'manrope',
   fontSize: 16,
   lineHeight: 1.75,
   maxWidth: 'medium',
   readableMode: false,
+  fontVersion: 2,
 };
 
 export const FONT_OPTIONS: { id: FontOptionId; label: string; css: string }[] = [
-  { id: 'be-vietnam', label: 'Be Vietnam Pro (Mặc định)', css: "'Be Vietnam Pro', system-ui, sans-serif" },
-  { id: 'lora', label: 'Lora (Chữ có chân)', css: "'Lora', Georgia, serif" },
-  { id: 'playfair', label: 'Playfair Display (Cổ điển)', css: "'Playfair Display', Georgia, serif" },
-  { id: 'jakarta', label: 'Plus Jakarta Sans (Gọn mắt)', css: "'Plus Jakarta Sans', system-ui, sans-serif" },
+  {
+    id: 'manrope',
+    label: 'Manrope (Tự nhiên, mặc định)',
+    css: "'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif",
+  },
+  {
+    id: 'source-serif',
+    label: 'Source Serif 4 (Văn chương, êm mắt)',
+    css: "'Source Serif 4', 'Lora', Georgia, serif",
+  },
+  {
+    id: 'jakarta',
+    label: 'Plus Jakarta Sans (Thanh thoát)',
+    css: "'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif",
+  },
+  {
+    id: 'lora',
+    label: 'Lora (Cổ điển nhẹ nhàng)',
+    css: "'Lora', Georgia, serif",
+  },
+  {
+    id: 'be-vietnam',
+    label: 'Be Vietnam Pro (Gọn gàng)',
+    css: "'Be Vietnam Pro', system-ui, sans-serif",
+  },
 ];
 
 export interface MediaAttachment {
@@ -120,6 +149,7 @@ export interface DiaryEntry {
   voiceRecordingId: string | null;
   visibility: PostVisibility;
   isPrivate: boolean;
+  allowedViewerIds?: string[];
   isFavorite: boolean;
   isFeatured?: boolean;
   hiddenByAdmin?: boolean;
@@ -128,6 +158,22 @@ export interface DiaryEntry {
   wordCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ReactionId = 'hug' | 'sparkle' | 'relate' | 'clap' | 'smile';
+
+export const REACTION_OPTIONS: { id: ReactionId; emoji: string; label: string }[] = [
+  { id: 'hug', emoji: '🫂', label: 'Gửi cái ôm' },
+  { id: 'sparkle', emoji: '✨', label: 'Chữa lành' },
+  { id: 'relate', emoji: '🫶', label: 'Đồng cảm' },
+  { id: 'clap', emoji: '👏', label: 'Vỗ tay' },
+  { id: 'smile', emoji: '😊', label: 'Mỉm cười' },
+];
+
+export interface PostReactionsSummary {
+  counts: Record<ReactionId, number>;
+  total: number;
+  myReaction: ReactionId | null;
 }
 
 export interface PublicAuthorSummary {
@@ -144,6 +190,71 @@ export interface CommunityPost extends DiaryEntry {
   bookmarkedByMe: boolean;
   likesCount: number;
   commentsCount: number;
+  reactions?: PostReactionsSummary;
+}
+
+export interface ProfileShowcase {
+  uid: string;
+  noteText: string;
+  noteMood: MoodId | null;
+  noteUpdatedAt: string | null;
+  pinnedTrackId: string | null;
+  pinnedTrackTitle: string;
+  updatedAt: string;
+}
+
+export interface Moment24h {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarId: string | null;
+  mediaId: string;
+  caption: string;
+  mood: MoodId | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ProfileQuestion {
+  id: string;
+  recipientId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatarId: string | null;
+  isAnonymous: boolean;
+  questionText: string;
+  answerText: string;
+  isPublic: boolean;
+  createdAt: string;
+  answeredAt: string | null;
+}
+
+export function isNoteWithin24h(noteUpdatedAt: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!noteUpdatedAt) return false;
+  const ts = Date.parse(noteUpdatedAt);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= 24 * 60 * 60 * 1000 && nowMs - ts >= -60_000;
+}
+
+export function calculateWritingStreak(dates: string[], todayIso?: string): number {
+  const uniqueDates = new Set(dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)));
+  if (uniqueDates.size === 0) return 0;
+  const now = new Date();
+  const fmt = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const baseDate = todayIso && /^\d{4}-\d{2}-\d{2}$/.test(todayIso)
+    ? new Date(`${todayIso}T00:00:00`)
+    : new Date(`${fmt(now)}T00:00:00`);
+  const cursor = new Date(baseDate);
+  if (!uniqueDates.has(fmt(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  let streak = 0;
+  while (uniqueDates.has(fmt(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
 }
 
 export interface PostComment {
@@ -309,6 +420,7 @@ export interface SiteAppearanceConfig {
   cardColor: string;
   borderColor: string;
   defaultFont: FontOptionId;
+  fontVersion?: number;
   useSharedBg: boolean;
   homeBgType: 'default' | 'solid' | 'gradient' | 'image';
   homeBgValue: string;
@@ -398,7 +510,8 @@ export const DEFAULT_APPEARANCE: SiteAppearanceConfig = {
   buttonColor: '#4C7E6D',
   cardColor: '#FFFFFF',
   borderColor: '#DCE4DF',
-  defaultFont: 'be-vietnam',
+  defaultFont: 'manrope',
+  fontVersion: 2,
   useSharedBg: true,
   homeBgType: 'default',
   homeBgValue: '',
@@ -421,11 +534,80 @@ export const DEFAULT_BRANDING: SiteBrandingConfig = {
 
 export type NotificationType =
   | 'post_like'
+  | 'post_reaction'
   | 'comment_like'
   | 'post_bookmark'
   | 'comment'
   | 'reply'
-  | 'follow';
+  | 'follow'
+  | 'system';
+
+export type SiteIdeaCategory = 'feature' | 'ui' | 'bug' | 'other';
+export type SiteIdeaStatus = 'new' | 'reviewing' | 'accepted' | 'done';
+
+export interface SiteIdea {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarId: string | null;
+  isAnonymous: boolean;
+  category: SiteIdeaCategory;
+  title: string;
+  content: string;
+  status: SiteIdeaStatus;
+  adminNote: string;
+  reviewedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const SITE_IDEA_CATEGORIES: Record<
+  SiteIdeaCategory,
+  { label: string; placeholder: string }
+> = {
+  feature: {
+    label: 'Tính năng mới',
+    placeholder: 'Ví dụ: Thêm chế độ xuất nhật ký theo tháng, nhắc viết buổi tối...',
+  },
+  ui: {
+    label: 'Giao diện & trải nghiệm',
+    placeholder: 'Ví dụ: Bố cục đọc dễ chịu hơn, tùy chọn màu giấy...',
+  },
+  bug: {
+    label: 'Báo lỗi nhẹ',
+    placeholder: 'Mô tả chỗ bạn thấy chưa mượt hoặc gặp lỗi trên thiết bị nào...',
+  },
+  other: {
+    label: 'Góp ý khác',
+    placeholder: 'Chia sẻ cảm nhận hoặc bất kỳ gợi ý nào để Góc Riêng tốt hơn...',
+  },
+};
+
+export const SITE_IDEA_STATUS_META: Record<
+  SiteIdeaStatus,
+  { label: string; description: string; toneClass: string }
+> = {
+  new: {
+    label: 'Chờ Admin đọc',
+    description: 'Ý tưởng đã gửi tới quản trị viên.',
+    toneClass: 'text-[#6E7D76] dark:text-[#9EB0A8]',
+  },
+  reviewing: {
+    label: 'Đang xem xét',
+    description: 'Quản trị viên đã đọc và đang cân nhắc.',
+    toneClass: 'text-[#4879BF] dark:text-[#78A7EB]',
+  },
+  accepted: {
+    label: 'Đã tiếp nhận',
+    description: 'Ý tưởng phù hợp và sẽ được ưu tiên thực hiện.',
+    toneClass: 'text-[#4C7E6D] dark:text-[#62B89A]',
+  },
+  done: {
+    label: 'Đã thực hiện',
+    description: 'Ý tưởng đã được đưa vào website.',
+    toneClass: 'text-[#3F6B5C] dark:text-[#7BD1B3]',
+  },
+};
 
 export interface NotificationPreferences {
   inAppEnabled: boolean;

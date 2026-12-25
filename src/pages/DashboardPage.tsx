@@ -7,11 +7,24 @@ import {
   BookOpen,
   Calendar as CalendarIcon,
 } from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useApp } from '../contexts/AppContext';
 import { formatVietnameseDateFull, getTodayIsoDate } from '../lib/api';
 import { computeDashboardOverview, type DashboardOverviewData } from '../lib/firebaseService';
 import { MOOD_MAP, type MoodId } from '../shared/moods';
 import { RefreshButton } from '../components/RefreshButton';
+import { NumberTicker } from '../components/ui/NumberTicker';
 
 interface TrendPoint {
   date: string;
@@ -23,146 +36,134 @@ interface TrendPoint {
 
 type DashboardResponse = DashboardOverviewData;
 
-function MoodTrendSvgChart({
-  series,
-  hoveredIdx,
-  onHover,
+function MoodTrendTooltip({
+  active,
+  payload,
 }: {
-  series: TrendPoint[];
-  hoveredIdx: number | null;
-  onHover: (idx: number | null) => void;
+  active?: boolean;
+  payload?: Array<{ payload?: TrendPoint }>;
 }) {
-  const width = 680;
-  const height = 210;
-  const padL = 36;
-  const padR = 16;
-  const padT = 20;
-  const padB = 34;
-  const chartW = width - padL - padR;
-  const chartH = height - padT - padB;
+  if (!active || !payload?.length || !payload[0]?.payload) return null;
+  const pt = payload[0].payload;
+  const moodDef = pt.primaryMood ? MOOD_MAP[pt.primaryMood] : null;
+  return (
+    <div className="rounded-xl bg-white/98 dark:bg-[#19201E]/98 border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/8 dark:shadow-black/35 px-3 py-2 text-xs">
+      <p className="font-mono-nums font-medium text-[#18221E] dark:text-[#EEF3F0]">
+        {pt.label}
+      </p>
+      <p className="mt-0.5 text-[#52605A] dark:text-[#9EB0A8] flex items-center gap-1.5">
+        <span>
+          {moodDef ? `${moodDef.emoji} ${moodDef.label}` : 'Chưa ghi nhận'}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="font-mono-nums text-[#4C7E6D] dark:text-[#62B89A] font-medium">
+          {pt.entryCount} bài
+        </span>
+      </p>
+    </div>
+  );
+}
 
-  const points = series.map((pt, idx) => {
-    const x =
-      series.length === 1
-        ? padL + chartW / 2
-        : padL + (idx / (series.length - 1)) * chartW;
-    const y =
-      pt.avgValence !== null
-        ? padT + ((5 - pt.avgValence) / 4) * chartH
-        : null;
-    return { ...pt, x, y, idx };
-  });
+function MonthlyCountTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload?: { label: string; count: number } }>;
+}) {
+  if (!active || !payload?.length || !payload[0]?.payload) return null;
+  const item = payload[0].payload;
+  return (
+    <div className="rounded-xl bg-white/98 dark:bg-[#19201E]/98 border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/8 dark:shadow-black/35 px-3 py-2 text-xs">
+      <p className="font-medium text-[#18221E] dark:text-[#EEF3F0]">
+        Tháng {item.label.replace(/^T/i, '')}
+      </p>
+      <p className="mt-0.5 font-mono-nums text-[#4C7E6D] dark:text-[#62B89A] font-medium">
+        {item.count} bài viết
+      </p>
+    </div>
+  );
+}
 
-  const validPoints = points.filter((p): p is typeof p & { y: number } => p.y !== null);
-  const pathD = validPoints
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(' ');
-
-  const yLabels = [
-    { val: 5, text: 'Rất vui' },
-    { val: 3, text: 'Cân bằng' },
-    { val: 1, text: 'Trầm lắng' },
-  ];
+function MoodTrendRechart({ series }: { series: TrendPoint[] }) {
+  const xInterval = series.length > 12 ? Math.max(1, Math.floor(series.length / 6)) : 0;
 
   return (
-    <div className="w-full overflow-x-auto touch-pan-x no-scrollbar">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full min-w-[440px] sm:min-w-[480px] h-[200px] sm:h-[210px] select-none"
-        role="img"
-        aria-label="Biểu đồ xu hướng tâm trạng"
-      >
-        {yLabels.map((yl) => {
-          const y = padT + ((5 - yl.val) / 4) * chartH;
-          return (
-            <g key={yl.val}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={width - padR}
-                y2={y}
-                stroke="currentColor"
-                className="text-[#DCE4DF] dark:text-[#2B3632]"
-                strokeDasharray="4 4"
-              />
-              <text
-                x={padL - 8}
-                y={y + 3}
-                textAnchor="end"
-                className="fill-[#52605A] dark:fill-[#9EB0A8] text-[10px]"
-              >
-                {yl.text}
-              </text>
-            </g>
-          );
-        })}
-
-        {pathD && (
-          <path
-            d={pathD}
-            fill="none"
-            stroke="var(--accent-sage-deep)"
-            strokeWidth={2.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
+    <div className="w-full h-[220px]" role="img" aria-label="Biểu đồ xu hướng tâm trạng">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={series} margin={{ top: 12, right: 12, left: -4, bottom: 2 }}>
+          <defs>
+            <linearGradient id="moodTrendAreaFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent-sage-deep)" stopOpacity={0.22} />
+              <stop offset="100%" stopColor="var(--accent-sage-deep)" stopOpacity={0.01} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid
+            strokeDasharray="4 4"
+            vertical={false}
+            stroke="var(--border-hairline)"
           />
-        )}
-
-        {points.map((pt) => {
-          const showLabel =
-            series.length <= 10 || pt.idx === 0 || pt.idx === series.length - 1 || pt.idx % 5 === 0;
-          const isHovered = hoveredIdx === pt.idx;
-          return (
-            <g
-              key={pt.date}
-              onMouseEnter={() => onHover(pt.idx)}
-              onMouseLeave={() => onHover(null)}
-              onClick={() => onHover(pt.idx)}
-              className="cursor-pointer"
-            >
-              <rect
-                x={pt.x - 10}
-                y={padT}
-                width={20}
-                height={chartH}
-                fill="transparent"
-              />
-              {pt.y !== null ? (
+          <XAxis
+            dataKey="label"
+            interval={xInterval}
+            tickLine={false}
+            axisLine={false}
+            tickMargin={8}
+            tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+          />
+          <YAxis
+            domain={[1, 5]}
+            ticks={[1, 3, 5]}
+            width={66}
+            tickLine={false}
+            axisLine={false}
+            tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+            tickFormatter={(v: number) =>
+              v === 5 ? 'Rất vui' : v === 3 ? 'Cân bằng' : v === 1 ? 'Trầm lắng' : ''
+            }
+          />
+          <Tooltip
+            cursor={{ stroke: 'var(--border-hairline)', strokeDasharray: '3 3' }}
+            content={<MoodTrendTooltip />}
+          />
+          <Area
+            type="monotone"
+            dataKey="avgValence"
+            connectNulls
+            stroke="var(--accent-sage-deep)"
+            strokeWidth={2.25}
+            fill="url(#moodTrendAreaFill)"
+            isAnimationActive={false}
+            dot={(dotProps) => {
+              const { cx, cy, payload } = dotProps;
+              if (typeof cx !== 'number' || typeof cy !== 'number' || payload?.avgValence === null) {
+                return <g key={`empty-${payload?.date ?? cx}`} />;
+              }
+              const moodColor =
+                payload?.primaryMood && MOOD_MAP[payload.primaryMood as MoodId]
+                  ? MOOD_MAP[payload.primaryMood as MoodId].dotColor
+                  : '#4C7E6D';
+              return (
                 <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={isHovered ? 6.5 : 4.5}
-                  fill={
-                    pt.primaryMood && MOOD_MAP[pt.primaryMood]
-                      ? MOOD_MAP[pt.primaryMood].dotColor
-                      : '#4C7E6D'
-                  }
+                  key={`dot-${payload.date}`}
+                  cx={cx}
+                  cy={cy}
+                  r={4.5}
+                  fill={moodColor}
                   stroke="var(--bg-surface)"
                   strokeWidth={2}
                 />
-              ) : (
-                <circle
-                  cx={pt.x}
-                  cy={padT + chartH}
-                  r={2}
-                  className="fill-[#DCE4DF] dark:fill-[#2B3632]"
-                />
-              )}
-
-              {showLabel && (
-                <text
-                  x={pt.x}
-                  y={height - 8}
-                  textAnchor="middle"
-                  className="fill-[#52605A] dark:fill-[#9EB0A8] text-[10px] font-mono-nums"
-                >
-                  {pt.label}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
+              );
+            }}
+            activeDot={{
+              r: 6,
+              fill: 'var(--accent-sage-deep)',
+              stroke: 'var(--bg-surface)',
+              strokeWidth: 2,
+            }}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -173,7 +174,6 @@ export function DashboardPage() {
   const [range, setRange] = useState<'day' | 'week' | 'month' | 'year'>('month');
   const [selectedMonth, setSelectedMonth] = useState(() => getTodayIsoDate().slice(0, 7));
   const [trendMode, setTrendMode] = useState<'7' | '30'>('7');
-  const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(getTodayIsoDate());
 
   const [data, setData] = useState<DashboardResponse | null>(null);
@@ -234,16 +234,9 @@ export function DashboardPage() {
 
   const activeTrendSeries =
     data && trendMode === '7' ? data.trend7Days : data ? data.trend30Days : [];
-  const hoveredPoint =
-    hoveredTrendIdx !== null && activeTrendSeries[hoveredTrendIdx]
-      ? activeTrendSeries[hoveredTrendIdx]
-      : null;
 
   const maxMoodCount = data
     ? Math.max(1, ...data.moodDistribution.map((m) => m.count))
-    : 1;
-  const maxMonthCount = data
-    ? Math.max(1, ...data.habits.monthlyCounts.map((m) => m.count))
     : 1;
 
   const selectedDayInfo =
@@ -337,7 +330,7 @@ export function DashboardPage() {
             <div className="sm:col-span-2 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Tổng bài nhật ký</p>
               <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                {data.summary.totalEntries}
+                <NumberTicker value={data.summary.totalEntries} />
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] font-mono-nums">
                 Tất cả: {data.summary.totalAllEntries} bài
@@ -347,7 +340,7 @@ export function DashboardPage() {
             <div className="sm:col-span-2 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Ngày ghi cảm xúc</p>
               <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                {data.summary.moodLoggedDays}
+                <NumberTicker value={data.summary.moodLoggedDays} />
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Trong khoảng đã chọn</p>
             </div>
@@ -355,7 +348,7 @@ export function DashboardPage() {
             <div className="sm:col-span-2 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Số bản ghi âm</p>
               <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                {data.summary.voiceCount}
+                <NumberTicker value={data.summary.voiceCount} />
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Bản ghi âm riêng tư</p>
             </div>
@@ -363,7 +356,7 @@ export function DashboardPage() {
             <div className="sm:col-span-3 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Chuỗi ngày liên tiếp</p>
               <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
-                {data.summary.streakDays}
+                <NumberTicker value={data.summary.streakDays} />
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Ngày viết đều đặn</p>
             </div>
@@ -371,7 +364,7 @@ export function DashboardPage() {
             <div className="col-span-2 sm:col-span-3 lg:col-span-1 bg-[var(--bg-surface)] dark:bg-[#19201E] p-4 sm:p-5 lg:p-6">
               <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">Tổng số từ đã viết</p>
               <p className="mt-2 font-mono-nums text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                {data.summary.totalWords.toLocaleString('vi-VN')}
+                <NumberTicker value={data.summary.totalWords} />
               </p>
               <p className="mt-1 text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">Tổng số từ</p>
             </div>
@@ -387,15 +380,7 @@ export function DashboardPage() {
                     Biểu đồ tâm trạng
                   </h2>
                   <p className="mt-0.5 text-xs text-[#52605A] dark:text-[#9EB0A8]">
-                    {hoveredPoint
-                      ? `${hoveredPoint.label}: ${
-                          hoveredPoint.primaryMood && MOOD_MAP[hoveredPoint.primaryMood]
-                            ? `${MOOD_MAP[hoveredPoint.primaryMood].emoji} ${
-                                MOOD_MAP[hoveredPoint.primaryMood].label
-                              }`
-                            : 'Chưa ghi nhận'
-                        } · ${hoveredPoint.entryCount} bài`
-                      : 'Di chuột hoặc chạm vào điểm để xem chi tiết từng ngày'}
+                    Di chuột hoặc chạm vào điểm trên biểu đồ để xem chi tiết từng ngày
                   </p>
                 </div>
 
@@ -411,10 +396,7 @@ export function DashboardPage() {
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => {
-                          setTrendMode(opt.id);
-                          setHoveredTrendIdx(null);
-                        }}
+                        onClick={() => setTrendMode(opt.id)}
                         className={`relative px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                           active
                             ? 'text-[#18221E] dark:text-[#EEF3F0]'
@@ -443,11 +425,7 @@ export function DashboardPage() {
                   exit={{ opacity: 0, transition: { duration: 0.08 } }}
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <MoodTrendSvgChart
-                    series={activeTrendSeries}
-                    hoveredIdx={hoveredTrendIdx}
-                    onHover={setHoveredTrendIdx}
-                  />
+                  <MoodTrendRechart series={activeTrendSeries} />
                 </motion.div>
               </AnimatePresence>
 
@@ -568,7 +546,7 @@ export function DashboardPage() {
                             }
                           : undefined
                       }
-                      className={`aspect-square rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all ${
+                      className={`aspect-square rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.97] ${
                         isSelected
                           ? 'border-[#4C7E6D] ring-2 ring-[#4C7E6D]/30 bg-[#EAF2EE]/70 dark:bg-[#1D2C27]'
                           : 'site-hairline hover:border-[#4C7E6D]/50'
@@ -758,30 +736,41 @@ export function DashboardPage() {
                 Số bài viết theo từng tháng
               </p>
 
-              <div className="grid grid-cols-12 gap-1 sm:gap-2 items-end h-44 pt-4">
-                {data.habits.monthlyCounts.map((m) => {
-                  const pct = m.count === 0 ? 4 : Math.max(12, Math.round((m.count / maxMonthCount) * 100));
-                  return (
-                    <div key={m.month} className="flex flex-col items-center justify-end h-full gap-1.5">
-                      <span className="text-[9px] sm:text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8]">
-                        {m.count}
-                      </span>
-                      <div className="w-full flex-1 flex items-end">
-                        <div
-                          className={`w-full rounded-t-lg transition-all ${
-                            m.count > 0
-                              ? 'bg-[#5B947F] hover:bg-[#4C7E6D] dark:bg-[#529B80] dark:hover:bg-[#62B89A]'
-                              : 'bg-[#EBF0ED] dark:bg-[#222B28]'
-                          }`}
-                          style={{ height: `${pct}%` }}
+              <div className="w-full h-[208px]" role="img" aria-label={`Biểu đồ số lượng bài viết theo tháng năm ${calYear}`}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.habits.monthlyCounts} margin={{ top: 10, right: 8, left: -18, bottom: 2 }}>
+                    <CartesianGrid
+                      strokeDasharray="4 4"
+                      vertical={false}
+                      stroke="var(--border-hairline)"
+                    />
+                    <XAxis
+                      dataKey="label"
+                      tickLine={false}
+                      axisLine={false}
+                      tickMargin={8}
+                      tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'color-mix(in srgb, var(--accent-sage-deep) 8%, transparent)' }}
+                      content={<MonthlyCountTooltip />}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={28} isAnimationActive={false}>
+                      {data.habits.monthlyCounts.map((m) => (
+                        <Cell
+                          key={m.month}
+                          fill={m.count > 0 ? 'var(--accent-sage-deep)' : 'var(--bg-muted)'}
                         />
-                      </div>
-                      <span className="text-[9px] sm:text-[11px] font-mono-nums text-[#52605A] dark:text-[#9EB0A8]">
-                        {m.label}
-                      </span>
-                    </div>
-                  );
-                })}
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </div>
           </section>

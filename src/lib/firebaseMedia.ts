@@ -263,21 +263,38 @@ export async function uploadAvatarBlobsToFirestore(params: {
 
 export async function syncDiaryImagesVisibility(
   mediaIds: string[],
-  visibility: MediaVisibility
+  visibility: MediaVisibility,
+  allowedViewerIds?: string[] | null
 ): Promise<void> {
-  if (mediaIds.length === 0) return;
-  await Promise.all(
-    mediaIds.map(async (id) => {
-      try {
-        await updateDoc(doc(db, 'media', id), {
+  const uniqueIds = Array.from(new Set(mediaIds.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+  if (uniqueIds.length === 0) return;
+  const cleanViewers =
+    Array.isArray(allowedViewerIds) && allowedViewerIds.length > 0
+      ? Array.from(new Set(allowedViewerIds.filter(Boolean))).slice(0, 51)
+      : null;
+
+  try {
+    const batch = writeBatch(db);
+    uniqueIds.forEach((id) => {
+      batch.update(doc(db, 'media', id), {
+        visibility,
+        allowedViewerIds: cleanViewers,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch {
+    // Fallback per-doc in case any legacy media ID no longer exists in /media
+    await Promise.all(
+      uniqueIds.map((id) =>
+        updateDoc(doc(db, 'media', id), {
           visibility,
+          allowedViewerIds: cleanViewers,
           updatedAt: serverTimestamp(),
-        });
-      } catch {
-        // Ignore missing/legacy media IDs silently
-      }
-    })
-  );
+        }).catch(() => {})
+      )
+    );
+  }
 }
 
 export async function deleteMediaAssetFromFirestore(mediaId: string): Promise<void> {
@@ -379,9 +396,9 @@ export async function writeChunkedAudioDocument(params: {
       : { totalSizeBytes: bytes.length }),
   };
 
-  // Write parent doc + first batch of chunks atomically, then commit remaining batches concurrently
+  // Write parent doc + first batch of chunks atomically, then commit remaining batches with bounded concurrency
   const CHUNKS_PER_BATCH = 4;
-  const UPLOAD_CONCURRENCY = 4;
+  const UPLOAD_CONCURRENCY = 2;
   let firstBatchCommitted = false;
   try {
     const firstSlice = chunks.slice(0, CHUNKS_PER_BATCH);

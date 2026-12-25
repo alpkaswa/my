@@ -91,25 +91,42 @@ export function applyRouteSeoMeta(page: PageId, siteNameRaw?: string): void {
   const siteName = siteNameRaw?.trim() || 'Góc Riêng';
   const cfg = PAGE_SEO_META[page] || PAGE_SEO_META.home;
   const title = cfg.title(siteName);
-  const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
-  const ogImageUrl = `${window.location.origin}/src/assets/images/hero_calm_room_1796570445553.jpg`;
+  const canonicalUrl = `${window.location.origin}${window.location.pathname || '/'}`;
+  const ogImageUrl = `${window.location.origin}/og-cover.jpg`;
 
   document.title = title;
   upsertMetaTag('name', 'description', cfg.description);
   upsertMetaTag('name', 'robots', cfg.robots);
+  upsertMetaTag('property', 'og:site_name', `${siteName} – My Private Space`);
   upsertMetaTag('property', 'og:title', title);
   upsertMetaTag('property', 'og:description', cfg.description);
   upsertMetaTag('property', 'og:url', canonicalUrl);
   upsertMetaTag('property', 'og:image', ogImageUrl);
+  upsertMetaTag('property', 'og:image:secure_url', ogImageUrl);
   upsertMetaTag('name', 'twitter:title', title);
   upsertMetaTag('name', 'twitter:description', cfg.description);
   upsertMetaTag('name', 'twitter:image', ogImageUrl);
 
-  let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (!canonical) {
-    canonical = document.createElement('link');
-    canonical.setAttribute('rel', 'canonical');
-    document.head.appendChild(canonical);
-  }
-  canonical.setAttribute('href', canonicalUrl);
+  const upsertLink = (selector: string, attrs: Record<string, string>) => {
+    let link = document.head.querySelector<HTMLLinkElement>(selector);
+    if (!link) {
+      link = document.createElement('link');
+      document.head.appendChild(link);
+    }
+    for (const [k, v] of Object.entries(attrs)) {
+      link.setAttribute(k, v);
+    }
+  };
+
+  upsertLink('link[rel="canonical"]', { rel: 'canonical', href: canonicalUrl });
+  upsertLink('link[rel="alternate"][hreflang="vi"]', {
+    rel: 'alternate',
+    hreflang: 'vi',
+    href: canonicalUrl,
+  });
+  upsertLink('link[rel="alternate"][hreflang="x-default"]', {
+    rel: 'alternate',
+    hreflang: 'x-default',
+    href: canonicalUrl,
+  });
 }

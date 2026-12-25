@@ -311,7 +311,7 @@ export function Sanctuary3DPage() {
       return;
     }
     let cancelled = false;
-    fetchMyDiaryEntries(user.id)
+    fetchMyDiaryEntries(user.id, { maxCount: 5 })
       .then((entries) => {
         if (cancelled) return;
         const clean = entries.filter((e) => !isLikelyTestNoiseEntry(e));
@@ -803,7 +803,7 @@ export function Sanctuary3DPage() {
         <button
           type="button"
           onClick={() => navigate('home')}
-          className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#161E1C]/92 text-[#EEF3F0] border border-[#2D3A36] hover:bg-[#1E2926] text-xs font-medium shadow-md transition-colors active:scale-[0.98]"
+          className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-[#161E1C]/92 text-[#EEF3F0] border border-[#2D3A36] hover:bg-[#1E2926] text-xs font-medium shadow-md transition-[background-color,transform] duration-150 active:scale-[0.97]"
         >
           <ArrowLeft className="w-3.5 h-3.5 text-[#62B89A]" />
           <span>Quay lại</span>

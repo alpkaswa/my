@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Loader2, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { StaticEditorialImage } from './AuthMedia';
+import { BrandLogo } from './BrandLogo';
 
 export function AuthGateModal() {
   const {
@@ -17,20 +18,35 @@ export function AuthGateModal() {
   } = useApp();
 
   const [submitting, setSubmitting] = useState(false);
+  const [slowWait, setSlowWait] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (authModalOpen) {
       setErrorMsg(null);
+      setSlowWait(false);
+    } else {
+      setSubmitting(false);
+      setSlowWait(false);
     }
   }, [authModalOpen]);
+
+  useEffect(() => {
+    if (!submitting) {
+      setSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowWait(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [submitting]);
 
   useBodyScrollLock(authModalOpen);
 
   useEffect(() => {
     if (!authModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
+      if (e.key === 'Escape') {
+        setSubmitting(false);
         closeAuthModal();
       }
     };
@@ -38,10 +54,11 @@ export function AuthGateModal() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [authModalOpen, closeAuthModal, submitting]);
+  }, [authModalOpen, closeAuthModal]);
 
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
+    setSlowWait(false);
     setSubmitting(true);
     try {
       await loginWithGoogle();
@@ -51,6 +68,7 @@ export function AuthGateModal() {
       showToast(msg, 'error');
     } finally {
       setSubmitting(false);
+      setSlowWait(false);
     }
   };
 
@@ -78,15 +96,20 @@ export function AuthGateModal() {
           >
             <div className="hidden md:flex md:col-span-5 relative min-h-[440px] flex-col justify-end">
               <StaticEditorialImage
-                src="/src/assets/images/hero_calm_room_1796570445553.jpg"
+                src="/src/assets/images/hero_calm_room_1796570445553.webp"
                 alt="Góc viết nhật ký yên bình"
                 className="absolute inset-0 w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#111A16]/88 via-[#111A16]/32 to-transparent" />
               <div className="relative z-10 p-7 text-[#F6F8F7]">
-                <p className="text-xs font-medium text-[#D6E2DC] mb-2">
-                  {branding.siteName}
-                </p>
+                <div className="inline-flex items-center gap-2 text-xs font-medium text-[#D6E2DC] mb-2.5">
+                  <BrandLogo
+                    logoMediaId={branding.logoMediaId}
+                    siteName={branding.siteName}
+                    sizeClass="w-6 h-6"
+                  />
+                  <span>{branding.siteName}</span>
+                </div>
                 <h2 className="font-serif-display text-2xl font-semibold leading-snug text-balance">
                   {branding.slogan}
                 </h2>
@@ -99,8 +122,13 @@ export function AuthGateModal() {
             <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-6">
               <div>
                 <div className="flex items-center justify-between gap-4 pb-4 mb-5 border-b border-[#DCE4DF] dark:border-[#2B3632]">
-                  <span className="text-xs font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
-                    Đăng nhập tài khoản
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
+                    <BrandLogo
+                      logoMediaId={branding.logoMediaId}
+                      siteName={branding.siteName}
+                      sizeClass="w-5 h-5 md:hidden"
+                    />
+                    <span>Đăng nhập tài khoản</span>
                   </span>
                   <button
                     type="button"
@@ -139,17 +167,27 @@ export function AuthGateModal() {
                     type="button"
                     disabled={submitting}
                     onClick={handleGoogleSignIn}
-                    className="w-full py-3.5 px-6 min-h-[48px] rounded-xl site-btn-primary text-sm font-medium flex items-center justify-center gap-3 transition-opacity active:scale-[0.99] disabled:opacity-60"
+                    className="w-full py-3.5 px-6 min-h-[48px] rounded-xl site-btn-primary text-sm font-medium flex items-center justify-center gap-3 transition-opacity active:scale-[0.99] disabled:opacity-75"
                   >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="currentColor"
-                        d="M21.35 11.1h-9.17v2.92h5.35c-.46 2.38-2.51 3.88-5.35 3.88a5.88 5.88 0 0 1 0-11.76c1.5 0 2.86.56 3.91 1.48l2.14-2.14A8.95 8.95 0 0 0 12.18 3a9 9 0 1 0 0 18c5.2 0 8.65-3.66 8.65-8.8 0-.42-.04-.74-.13-1.1Z"
-                      />
-                    </svg>
-                    <span>{submitting ? 'Đang đăng nhập...' : 'Tiếp tục với Google'}</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="currentColor"
+                          d="M21.35 11.1h-9.17v2.92h5.35c-.46 2.38-2.51 3.88-5.35 3.88a5.88 5.88 0 0 1 0-11.76c1.5 0 2.86.56 3.91 1.48l2.14-2.14A8.95 8.95 0 0 0 12.18 3a9 9 0 1 0 0 18c5.2 0 8.65-3.66 8.65-8.8 0-.42-.04-.74-.13-1.1Z"
+                        />
+                      </svg>
+                    )}
+                    <span>{submitting ? 'Đang kết nối Google...' : 'Tiếp tục với Google'}</span>
+                    {!submitting && <ArrowRight className="w-4 h-4" />}
                   </button>
+
+                  {slowWait && (
+                    <p className="px-3.5 py-2.5 rounded-xl bg-[#EEF4F0] dark:bg-[#1E2A26] border border-[#4C7E6D]/25 text-xs leading-relaxed text-[#2C4A3E] dark:text-[#C5DDD2]">
+                      Nếu chưa thấy cửa sổ đăng nhập Google, hãy kiểm tra xem trình duyệt có chặn popup hoặc cửa sổ đang nằm phía sau tab này không.
+                    </p>
+                  )}
 
                   <div className="p-3.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] flex items-start gap-2.5 text-xs text-[#52605A] dark:text-[#9EB0A8]">
                     <ShieldCheck className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0 mt-0.5" />

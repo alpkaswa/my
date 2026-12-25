@@ -14,6 +14,7 @@ import {
   ExternalLink,
   Mic,
   Smartphone,
+  Lightbulb,
 } from 'lucide-react';
 import { BookOpen } from 'lucide-react';
 import { deleteUser, reauthenticateWithPopup } from 'firebase/auth';
@@ -32,12 +33,17 @@ import type { DiaryEntry } from '../shared/moods';
 import { UserAvatar } from '../components/AuthMedia';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
-export function AccountPage() {
+export function AccountPage({
+  onOpenLegal,
+}: {
+  onOpenLegal?: (mode: 'privacy' | 'terms') => void;
+}) {
   const {
     user,
     navigate,
     updateUserState,
     openAvatarModal,
+    openIdeaModal,
     setReadingPanelOpen,
     toggleTheme,
     updateNotificationPrefs,
@@ -269,6 +275,15 @@ export function AccountPage() {
             <span>Cỡ chữ &amp; đọc</span>
           </button>
 
+          <button
+            type="button"
+            onClick={openIdeaModal}
+            className="px-3.5 py-2.5 min-h-[42px] rounded-xl border site-hairline hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Lightbulb className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+            <span>Đóng góp ý tưởng</span>
+          </button>
+
           {user.role === 'admin' && (
             <button
               type="button"
@@ -409,7 +424,7 @@ export function AccountPage() {
             <button
               type="button"
               onClick={() => user.theme === 'dark' && toggleTheme()}
-              className={`p-4 rounded-2xl border text-left transition-all ${
+              className={`p-4 rounded-2xl border text-left transition-[border-color,background-color,opacity,box-shadow] duration-200 active:scale-[0.97] ${
                 user.theme === 'light'
                   ? 'border-[#4C7E6D] bg-[#EAF2EE]/75 ring-1 ring-[#4C7E6D]/25'
                   : 'border-[#2B3632] bg-[#111615] opacity-80 hover:opacity-100 hover:border-[#62B89A]/50'
@@ -423,7 +438,7 @@ export function AccountPage() {
             <button
               type="button"
               onClick={() => user.theme === 'light' && toggleTheme()}
-              className={`p-4 rounded-2xl border text-left transition-all ${
+              className={`p-4 rounded-2xl border text-left transition-[border-color,background-color,opacity,box-shadow] duration-200 active:scale-[0.97] ${
                 user.theme === 'dark'
                   ? 'border-[#62B89A] bg-[#1D2C27] ring-1 ring-[#62B89A]/25'
                   : 'border-[#DCE4DF] bg-[#F6F8F7] opacity-80 hover:opacity-100 hover:border-[#4C7E6D]/50'
@@ -657,6 +672,26 @@ export function AccountPage() {
           </button>
         </form>
       </section>
+
+      {onOpenLegal && (
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-2 pb-4 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+          <button
+            type="button"
+            onClick={() => onOpenLegal('privacy')}
+            className="hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:underline"
+          >
+            Chính sách bảo mật
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onOpenLegal('terms')}
+            className="hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:underline"
+          >
+            Điều khoản sử dụng
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,6 +16,11 @@ import {
   MessageSquare,
   Users,
   Bookmark,
+  Flame,
+  Music,
+  Play,
+  Pause,
+  Sparkles,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -25,8 +30,15 @@ import {
   addPostComment,
   deletePostComment,
   fetchCommunityPostDetail,
+  fetchMyCloseFriendIds,
+  fetchMyDiaryEntries,
   fetchProfileConnections,
+  fetchProfileShowcase,
   fetchPublicProfile,
+  saveMyCloseFriendIds,
+  saveMyNote24h,
+  saveMyPinnedTrack,
+  setPostReaction,
   toggleCommentLike,
   toggleFollowUser,
   togglePostBookmark,
@@ -35,16 +47,28 @@ import {
   updatePostComment,
 } from '../lib/firebaseService';
 import {
+  MOOD_LIST,
   MOOD_MAP,
+  REACTION_OPTIONS,
+  calculateWritingStreak,
+  isNoteWithin24h,
   type CommunityPost,
+  type MoodId,
   type PostComment,
+  type ProfileShowcase,
   type PublicMemberSummary,
   type PublicProfileData,
+  type ReactionId,
 } from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
 import { CommentsThreadSection } from '../components/CommentsThreadSection';
 import { getReadingWidthClass } from '../components/PageBackgroundLayer';
 import { RefreshButton } from '../components/RefreshButton';
+import {
+  CloseFriendsManagerModal,
+  PostReactionsBar,
+  ProfileQaSection,
+} from '../components/SocialYouthFeatures';
 
 export function ProfilePage() {
   const {
@@ -62,6 +86,11 @@ export function ProfilePage() {
     refreshSiteMusic,
     openMessages,
     unreadMessageCount,
+    siteTracks,
+    currentTrack,
+    isPlaying,
+    playTrack,
+    togglePlay,
     showToast,
     confirmAction,
   } = useApp();
@@ -73,6 +102,20 @@ export function ProfilePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
 
+  const [showcase, setShowcase] = useState<ProfileShowcase | null>(null);
+  const [writingStreak, setWritingStreak] = useState(0);
+  const [myCloseFriends, setMyCloseFriends] = useState<string[]>([]);
+  const [closeFriendsBusy, setCloseFriendsBusy] = useState(false);
+  const [closeFriendsModalOpen, setCloseFriendsModalOpen] = useState(false);
+
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteMood, setNoteMood] = useState<MoodId | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
+
+  const [trackModalOpen, setTrackModalOpen] = useState(false);
+  const [savingTrack, setSavingTrack] = useState(false);
+
   const [editingBio, setEditingBio] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftBio, setDraftBio] = useState('');
@@ -83,8 +126,6 @@ export function ProfilePage() {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
-  const [commentText, setCommentText] = useState('');
-  const [sendingComment, setSendingComment] = useState(false);
 
   const [connectionsKind, setConnectionsKind] = useState<'followers' | 'following' | null>(null);
   const [connectionsList, setConnectionsList] = useState<PublicMemberSummary[]>([]);
@@ -94,6 +135,12 @@ export function ProfilePage() {
   const detailReqSeqRef = useRef(0);
   const editingBioRef = useRef(false);
   const readingPostIdRef = useRef<string | null>(null);
+  const hasLoadedProfileRef = useRef(false);
+  const lastVersionRef = useRef({ communityVersion, profileVersion });
+
+  useEffect(() => {
+    hasLoadedProfileRef.current = Boolean(profile);
+  }, [profile]);
 
   useEffect(() => {
     editingBioRef.current = editingBio;
@@ -111,7 +158,6 @@ export function ProfilePage() {
     setComments([]);
     setCommentsError(null);
     setLoadingComments(false);
-    setCommentText('');
   }, []);
 
   useEffect(() => {
@@ -119,15 +165,21 @@ export function ProfilePage() {
     setConnectionsList([]);
     closeReadingModal();
     setEditingBio(false);
+    setNoteModalOpen(false);
+    setTrackModalOpen(false);
   }, [closeReadingModal, targetId]);
 
-  useBodyScrollLock(Boolean(readingPost || connectionsKind));
+  useBodyScrollLock(Boolean(readingPost || connectionsKind || noteModalOpen || trackModalOpen || closeFriendsModalOpen));
 
   useEffect(() => {
-    if (!readingPost && !connectionsKind) return;
+    if (!readingPost && !connectionsKind && !noteModalOpen && !trackModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (connectionsKind) {
+        if (noteModalOpen) {
+          setNoteModalOpen(false);
+        } else if (trackModalOpen) {
+          setTrackModalOpen(false);
+        } else if (connectionsKind) {
           setConnectionsKind(null);
         } else {
           closeReadingModal();
@@ -138,7 +190,7 @@ export function ProfilePage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [closeReadingModal, connectionsKind, readingPost]);
+  }, [closeReadingModal, connectionsKind, noteModalOpen, readingPost, trackModalOpen]);
 
   const hasCustomBg = appearance.useSharedBg && appearance.homeBgType !== 'default';
 
@@ -146,6 +198,8 @@ export function ProfilePage() {
     async (silent = false, options?: { throwOnError?: boolean }) => {
       if (!targetId) {
         setProfile(null);
+        setShowcase(null);
+        setWritingStreak(0);
         setLoadError(null);
         setLoading(false);
         return;
@@ -156,9 +210,23 @@ export function ProfilePage() {
         setLoadError(null);
       }
       try {
-        const fetched = await fetchPublicProfile(targetId, user?.id ?? null);
+        const [fetched, fetchedShowcase, myEntries, friendIds] = await Promise.all([
+          fetchPublicProfile(targetId, user?.id ?? null),
+          fetchProfileShowcase(targetId).catch(() => null),
+          user?.id === targetId
+            ? fetchMyDiaryEntries(user.id, { maxCount: 90 }).catch(() => null)
+            : Promise.resolve(null),
+          user?.id ? fetchMyCloseFriendIds(user.id).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+        ]);
         if (reqSeq !== profileReqSeqRef.current) return;
         setProfile(fetched);
+        setShowcase(fetchedShowcase);
+        if (user?.id) setMyCloseFriends(friendIds);
+        setWritingStreak(
+          myEntries
+            ? calculateWritingStreak(myEntries.map((e) => e.entryDate))
+            : calculateWritingStreak(fetched.posts.map((p) => p.entryDate))
+        );
         setLoadError(null);
         if (!editingBioRef.current) {
           setDraftName(fetched.displayName);
@@ -195,13 +263,13 @@ export function ProfilePage() {
         if (options?.throwOnError) {
           throw err;
         }
-        if (!silent) {
+        if (!silent || !hasLoadedProfileRef.current) {
           setLoadError(msg);
           showToast(msg, 'error');
           setProfile(null);
         }
       } finally {
-        if (!silent && reqSeq === profileReqSeqRef.current) setLoading(false);
+        if (reqSeq === profileReqSeqRef.current) setLoading(false);
       }
     },
     [showToast, targetId, user?.id, user?.role]
@@ -310,6 +378,56 @@ export function ProfilePage() {
     }
   };
 
+  const handleReactReadingPost = async (post: CommunityPost, emoji: ReactionId) => {
+    if (!user) {
+      openAuthModal('Đăng nhập để thả biểu cảm vào bài viết.');
+      return;
+    }
+    try {
+      const res = await setPostReaction(post.id, user, emoji);
+      const applyReaction = (p: CommunityPost): CommunityPost => {
+        const prevSummary = p.reactions ?? {
+          counts: { hug: 0, sparkle: 0, relate: 0, clap: 0, smile: 0 },
+          total: 0,
+          myReaction: null,
+        };
+        const nextCounts = { ...prevSummary.counts };
+        let nextTotal = prevSummary.total;
+        if (prevSummary.myReaction) {
+          nextCounts[prevSummary.myReaction] = Math.max(
+            0,
+            (nextCounts[prevSummary.myReaction] || 0) - 1
+          );
+          nextTotal = Math.max(0, nextTotal - 1);
+        }
+        if (res.myReaction) {
+          nextCounts[res.myReaction] = (nextCounts[res.myReaction] || 0) + 1;
+          nextTotal += 1;
+        }
+        return {
+          ...p,
+          reactions: {
+            counts: nextCounts,
+            total: nextTotal,
+            myReaction: res.myReaction,
+          },
+        };
+      };
+
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) => (p.id === post.id ? applyReaction(p) : p)),
+            }
+          : prev
+      );
+      setReadingPost((prev) => (prev && prev.id === post.id ? applyReaction(prev) : prev));
+    } catch (err) {
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể thả biểu cảm.'), 'error');
+    }
+  };
+
   const handleAddComment = async (
     text: string,
     parentComment: { id: string; userId: string } | null
@@ -409,11 +527,19 @@ export function ProfilePage() {
   }, [loadProfile, refreshSiteConfig, refreshSiteMusic]);
 
   useEffect(() => {
+    lastVersionRef.current = { communityVersion, profileVersion };
     loadProfile(false);
   }, [loadProfile]);
 
   useEffect(() => {
-    if (communityVersion === 0 && profileVersion === 0) return;
+    const prev = lastVersionRef.current;
+    if (
+      prev.communityVersion === communityVersion &&
+      prev.profileVersion === profileVersion
+    ) {
+      return;
+    }
+    lastVersionRef.current = { communityVersion, profileVersion };
     loadProfile(true);
   }, [communityVersion, profileVersion, loadProfile]);
 
@@ -469,6 +595,75 @@ export function ProfilePage() {
       showToast(err instanceof Error ? err.message : 'Không thể cập nhật theo dõi.', 'error');
     } finally {
       setFollowBusy(false);
+    }
+  };
+
+  const handleToggleCloseFriend = async () => {
+    if (!profile) return;
+    if (!user) {
+      openAuthModal('Đăng nhập để thêm vào danh sách Bạn thân.');
+      return;
+    }
+    const isCloseFriend = myCloseFriends.includes(profile.id);
+    if (!isCloseFriend && myCloseFriends.length >= 50) {
+      showToast('Danh sách bạn thân hỗ trợ tối đa 50 thành viên.', 'info');
+      return;
+    }
+    const nextIds = isCloseFriend
+      ? myCloseFriends.filter((id) => id !== profile.id)
+      : [...myCloseFriends, profile.id];
+
+    setCloseFriendsBusy(true);
+    try {
+      const saved = await saveMyCloseFriendIds(user.id, nextIds);
+      setMyCloseFriends(saved);
+      showToast(
+        isCloseFriend
+          ? `Đã gỡ ${profile.displayName} khỏi danh sách Bạn thân.`
+          : `Đã thêm ${profile.displayName} vào danh sách Bạn thân.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        getFriendlyFirebaseErrorMessage(err, 'Không thể cập nhật danh sách Bạn thân.'),
+        'error'
+      );
+    } finally {
+      setCloseFriendsBusy(false);
+    }
+  };
+
+  const handleSaveNote24h = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSavingNote(true);
+    try {
+      const updated = await saveMyNote24h(user, noteDraft, noteMood);
+      setShowcase(updated);
+      setNoteModalOpen(false);
+      showToast(
+        updated.noteText ? 'Đã đăng ghi chú 24h lên hồ sơ của bạn.' : 'Đã xóa ghi chú 24h.',
+        'success'
+      );
+    } catch (err) {
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể lưu ghi chú 24h.'), 'error');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleSelectPinnedTrack = async (track: { id: string; title: string } | null) => {
+    if (!user) return;
+    setSavingTrack(true);
+    try {
+      const updated = await saveMyPinnedTrack(user, track);
+      setShowcase(updated);
+      setTrackModalOpen(false);
+      showToast(track ? `Đã ghim bài hát "${track.title}".` : 'Đã gỡ bài hát tủ.', 'success');
+    } catch (err) {
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể cập nhật bài hát tủ.'), 'error');
+    } finally {
+      setSavingTrack(false);
     }
   };
 
@@ -609,6 +804,17 @@ export function ProfilePage() {
   }
 
   const isOwnProfile = user?.id === profile.id;
+  const activeNote24h =
+    showcase && showcase.noteText.trim() && isNoteWithin24h(showcase.noteUpdatedAt)
+      ? showcase
+      : null;
+  const pinnedTrack = showcase?.pinnedTrackId
+    ? siteTracks.find((t) => t.id === showcase.pinnedTrackId) || null
+    : null;
+  const isPinnedTrackPlaying = Boolean(
+    pinnedTrack && currentTrack?.id === pinnedTrack.id && isPlaying
+  );
+  const isProfileInCloseFriends = myCloseFriends.includes(profile.id);
 
   return (
     <div className="max-w-4xl mx-auto space-y-10">
@@ -621,24 +827,46 @@ export function ProfilePage() {
         }
       >
         <div className="flex flex-col sm:flex-row sm:items-start gap-6">
-          <div className="relative shrink-0 self-start">
-            <UserAvatar
-              avatarId={profile.avatarId}
-              name={profile.displayName}
-              sizeClass="w-24 h-24"
-              thumb={false}
-            />
-            {isOwnProfile && (
+          <div className="flex flex-col items-start shrink-0">
+            {activeNote24h && (
               <button
                 type="button"
-                onClick={openAvatarModal}
-                aria-label="Đổi ảnh đại diện"
-                title="Đổi hoặc cắt ảnh đại diện"
-                className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-white dark:bg-[#222B28] border site-hairline shadow-sm flex items-center justify-center text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#2B3632] transition-colors"
+                onClick={() => {
+                  if (isOwnProfile) {
+                    setNoteDraft(activeNote24h.noteText);
+                    setNoteMood(activeNote24h.noteMood);
+                    setNoteModalOpen(true);
+                  }
+                }}
+                className={`mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#F6F8F7] dark:bg-[#222B28] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] shadow-xs max-w-[230px] text-left ${
+                  isOwnProfile ? 'hover:border-[#4C7E6D] cursor-pointer' : 'cursor-default'
+                }`}
               >
-                <Camera className="w-4 h-4" />
+                {activeNote24h.noteMood && MOOD_MAP[activeNote24h.noteMood] && (
+                  <span className="shrink-0">{MOOD_MAP[activeNote24h.noteMood].emoji}</span>
+                )}
+                <span className="truncate">{activeNote24h.noteText}</span>
               </button>
             )}
+            <div className="relative self-start">
+              <UserAvatar
+                avatarId={profile.avatarId}
+                name={profile.displayName}
+                sizeClass="w-24 h-24"
+                thumb={false}
+              />
+              {isOwnProfile && (
+                <button
+                  type="button"
+                  onClick={openAvatarModal}
+                  aria-label="Đổi ảnh đại diện"
+                  title="Đổi hoặc cắt ảnh đại diện"
+                  className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-white dark:bg-[#222B28] border site-hairline shadow-sm flex items-center justify-center text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#2B3632] transition-colors"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 min-w-0">
@@ -662,6 +890,29 @@ export function ProfilePage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => {
+                      setNoteDraft(activeNote24h?.noteText || '');
+                      setNoteMood(activeNote24h?.noteMood || null);
+                      setNoteModalOpen(true);
+                    }}
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>Ghi chú 24h</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCloseFriendsModalOpen(true)}
+                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
+                  >
+                    <Users className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>Bạn thân</span>
+                    <span className="font-mono-nums text-[#52605A] dark:text-[#9EB0A8]">
+                      ({myCloseFriends.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openMessages()}
                     className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
                   >
@@ -672,14 +923,6 @@ export function ProfilePage() {
                         ({unreadMessageCount})
                       </span>
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openAvatarModal}
-                    className="px-3.5 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-1.5 hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#52605A] dark:text-[#9EB0A8]" />
-                    <span>Đổi ảnh đại diện</span>
                   </button>
                   <button
                     type="button"
@@ -709,7 +952,7 @@ export function ProfilePage() {
                         avatarId: profile.avatarId,
                       })
                     }
-                    className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap"
+                    className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Nhắn tin</span>
@@ -718,7 +961,7 @@ export function ProfilePage() {
                     type="button"
                     disabled={followBusy}
                     onClick={handleToggleFollow}
-                    className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap ${
+                    className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 active:scale-[0.97] whitespace-nowrap ${
                       profile.isFollowing
                         ? 'border site-hairline bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632]'
                         : 'border site-hairline text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
@@ -736,6 +979,19 @@ export function ProfilePage() {
                       </>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    disabled={closeFriendsBusy}
+                    onClick={handleToggleCloseFriend}
+                    className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] whitespace-nowrap ${
+                      isProfileInCloseFriends
+                        ? 'border border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#18221E] dark:text-[#EEF3F0]'
+                        : 'border site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+                    <span>{isProfileInCloseFriends ? 'Đã thêm Bạn thân' : 'Thêm Bạn thân'}</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -747,13 +1003,63 @@ export function ProfilePage() {
                   : 'Chưa có giới thiệu.')}
             </p>
 
+            {/* Pinned Signature Track */}
+            {(pinnedTrack || showcase?.pinnedTrackTitle || isOwnProfile) && (
+              <div className="mt-4 inline-flex flex-wrap items-center gap-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline px-3 py-2 text-xs">
+                <Music className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                <span className="text-[#52605A] dark:text-[#9EB0A8]">Bài hát tủ:</span>
+                <span className="font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                  {pinnedTrack
+                    ? `${pinnedTrack.title}${pinnedTrack.artist ? ` – ${pinnedTrack.artist}` : ''}`
+                    : showcase?.pinnedTrackTitle || 'Chưa chọn bài hát tủ'}
+                </span>
+                {pinnedTrack && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isPinnedTrackPlaying ? togglePlay() : playTrack(pinnedTrack.id)
+                    }
+                    className="px-2.5 py-1 min-h-[28px] rounded-lg site-btn-primary text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    {isPinnedTrackPlaying ? (
+                      <>
+                        <Pause className="w-3 h-3" />
+                        <span>Tạm dừng</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3 h-3" />
+                        <span>Nghe</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                {isOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={() => setTrackModalOpen(true)}
+                    className="text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline whitespace-nowrap"
+                  >
+                    {pinnedTrack || showcase?.pinnedTrackTitle ? 'Đổi bài' : 'Chọn bài hát'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Public Stats */}
             <div className="mt-5 pt-4 border-t site-hairline flex flex-wrap items-center gap-6 text-xs text-[#52605A] dark:text-[#9EB0A8]">
               <span>
                 <strong className="font-mono-nums text-sm text-[#18221E] dark:text-[#EEF3F0]">
                   {profile.publicPostCount}
                 </strong>{' '}
-                bài viết công khai
+                bài viết chia sẻ
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5 text-[#CF8A23] dark:text-[#E8B15B]" />
+                <strong className="font-mono-nums text-sm text-[#18221E] dark:text-[#EEF3F0]">
+                  {writingStreak}
+                </strong>{' '}
+                ngày viết liên tiếp
               </span>
               <button
                 type="button"
@@ -884,6 +1190,15 @@ export function ProfilePage() {
                 >
                   <div className="flex flex-wrap items-center gap-x-2.5 text-xs text-[#52605A] dark:text-[#9EB0A8]">
                     <span>{formatVietnameseDateFull(post.entryDate)}</span>
+                    {post.visibility === 'friends' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] font-medium">
+                          <Users className="w-3 h-3" />
+                          <span>Bạn thân</span>
+                        </span>
+                      </>
+                    )}
                     {moodText && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -916,6 +1231,17 @@ export function ProfilePage() {
                         <MessageCircle className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />{' '}
                         {post.commentsCount}
                       </span>
+                      {post.reactions && post.reactions.total > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          <span>
+                            {REACTION_OPTIONS.filter((opt) => (post.reactions?.counts[opt.id] || 0) > 0)
+                              .slice(0, 3)
+                              .map((opt) => opt.emoji)
+                              .join('')}
+                          </span>
+                          <span>{post.reactions.total}</span>
+                        </span>
+                      )}
                     </span>
                     <span className="text-[#4C7E6D] dark:text-[#62B89A] font-medium inline-flex items-center gap-1 group-hover:underline">
                       <span>Đọc bài viết</span>
@@ -928,6 +1254,14 @@ export function ProfilePage() {
           </div>
         )}
       </section>
+
+      {/* Anonymous & Named Profile Q&A Box */}
+      <ProfileQaSection
+        targetUserId={profile.id}
+        targetDisplayName={profile.displayName}
+        isOwnProfile={isOwnProfile}
+        hasCustomBg={hasCustomBg}
+      />
 
       {/* Reading Modal */}
       <AnimatePresence>
@@ -980,6 +1314,7 @@ export function ProfilePage() {
                     <div>
                       <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
                         {formatVietnameseDateFull(readingPost.entryDate)}
+                        {readingPost.visibility === 'friends' && ' · Bạn thân'}
                       </p>
                       <h2 className="mt-1 font-serif-display text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
                         {readingPost.title}
@@ -1010,6 +1345,11 @@ export function ProfilePage() {
                       ))}
                     </div>
                   )}
+
+                  {/* Multi-Emoji Reactions Bar */}
+                  <div className="pt-2">
+                    <PostReactionsBar post={readingPost} onReact={handleReactReadingPost} />
+                  </div>
 
                   {/* Like & Bookmark Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-y site-hairline">
@@ -1050,6 +1390,7 @@ export function ProfilePage() {
 
                   {/* Comments Section (Threaded & Editable) */}
                   <CommentsThreadSection
+                    key={readingPost.id}
                     comments={comments}
                     commentsCount={readingPost.commentsCount}
                     postOwnerId={readingPost.userId}
@@ -1181,6 +1522,213 @@ export function ProfilePage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Edit 24h Note Modal */}
+      <AnimatePresence>
+        {noteModalOpen && isOwnProfile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => setNoteModalOpen(false)}
+          >
+            <motion.form
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.985 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveNote24h}
+              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#19201E] border site-hairline p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 shadow-xl shadow-black/15"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  Ghi chú 24h của bạn
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setNoteModalOpen(false)}
+                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                Chia sẻ một dòng trạng thái ngắn hiển thị trong 24 giờ trên hồ sơ và Cộng đồng.
+              </p>
+              <div>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="Ví dụ: Đang nghe mưa rơi ngoài hiên..."
+                  className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm text-[#18221E] dark:text-[#EEF3F0]"
+                />
+                <p className="mt-1 text-right text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+                  {noteDraft.length}/60
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {MOOD_LIST.slice(0, 8).map((m) => {
+                  const selected = noteMood === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setNoteMood(selected ? null : m.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1 transition-colors ${
+                        selected
+                          ? 'border-[#4C7E6D] bg-[#EAF2EE] dark:bg-[#1D2C27] text-[#18221E] dark:text-[#EEF3F0] font-medium'
+                          : 'site-hairline text-[#52605A] dark:text-[#9EB0A8]'
+                      }`}
+                    >
+                      <span>{m.emoji}</span>
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t site-hairline">
+                <button
+                  type="button"
+                  disabled={savingNote}
+                  onClick={async () => {
+                    if (!user) return;
+                    setSavingNote(true);
+                    try {
+                      const updated = await saveMyNote24h(user, '', null);
+                      setShowcase(updated);
+                      setNoteDraft('');
+                      setNoteMood(null);
+                      setNoteModalOpen(false);
+                      showToast('Đã gỡ ghi chú 24h.', 'info');
+                    } catch (err) {
+                      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể xóa ghi chú.'), 'error');
+                    } finally {
+                      setSavingNote(false);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020]"
+                >
+                  Xóa ghi chú
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNoteModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-medium text-[#52605A] dark:text-[#9EB0A8]"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingNote}
+                    className="px-5 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium disabled:opacity-50"
+                  >
+                    {savingNote ? 'Đang lưu...' : 'Đăng ghi chú'}
+                  </button>
+                </div>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Pinned Signature Track Picker Modal */}
+      <AnimatePresence>
+        {trackModalOpen && isOwnProfile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
+            onClick={() => setTrackModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.985 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#19201E] border site-hairline shadow-xl shadow-black/15 overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b site-hairline flex items-center justify-between gap-3">
+                <h3 className="font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] inline-flex items-center gap-2">
+                  <Music className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+                  <span>Chọn bài hát tủ trên hồ sơ</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setTrackModalOpen(false)}
+                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-2 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                {siteTracks.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                    Hiện chưa có bản nhạc nào trong thư viện phát của trang web.
+                  </p>
+                ) : (
+                  siteTracks.map((t) => {
+                    const selected = showcase?.pinnedTrackId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={savingTrack}
+                        onClick={() => void handleSelectPinnedTrack({ id: t.id, title: t.title })}
+                        className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                          selected
+                            ? 'border-[#4C7E6D] bg-[#EAF2EE]/80 dark:bg-[#1D2C27]'
+                            : 'site-hairline hover:bg-[#F6F8F7] dark:hover:bg-[#141A18]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#18221E] dark:text-[#EEF3F0] truncate">
+                            {t.title}
+                          </p>
+                          {t.artist && (
+                            <p className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8] truncate">
+                              {t.artist}
+                            </p>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] shrink-0">
+                          {selected ? 'Đang ghim' : 'Chọn'}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              {(showcase?.pinnedTrackId || showcase?.pinnedTrackTitle) && (
+                <div className="px-5 py-3 border-t site-hairline flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingTrack}
+                    onClick={() => void handleSelectPinnedTrack(null)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020]"
+                  >
+                    Gỡ bài hát tủ
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <CloseFriendsManagerModal
+        open={closeFriendsModalOpen}
+        onClose={() => setCloseFriendsModalOpen(false)}
+        onSaved={(ids) => setMyCloseFriends(ids)}
+      />
     </div>
   );
 }

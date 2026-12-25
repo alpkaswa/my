@@ -749,7 +749,7 @@ export function WeatherPage() {
                       <button
                         type="button"
                         onClick={handleWriteWeatherDiary}
-                        className="w-full justify-center px-4 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2 transition-all active:scale-[0.99]"
+                        className="w-full justify-center px-4 py-2.5 min-h-[42px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2"
                       >
                         <PenLine className="w-3.5 h-3.5" />
                         <span>Viết nhật ký theo thời tiết hôm nay</span>

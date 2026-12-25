@@ -419,7 +419,7 @@ export function CommentsThreadSection({
               <li key={root.id}>
                 {renderCommentItem(root, root.id, false)}
                 {replies.length > 0 && (
-                  <div className="ml-5 sm:ml-9 pl-3 sm:pl-4 mb-3 border-l-2 border-[#DCE4DF] dark:border-[#2B3632] divide-y site-hairline">
+                  <div className="ml-4 sm:ml-8 px-3 sm:px-4 mb-3 rounded-xl bg-[#F6F8F7]/75 dark:bg-[#141A18]/75 border site-hairline divide-y site-hairline">
                     {replies.map((reply) => renderCommentItem(reply, root.id, true))}
                   </div>
                 )}

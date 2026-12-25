@@ -35,6 +35,7 @@ import { ChillGallerySection } from '../components/ChillGallerySection';
 import { MindfulRitualsSection } from '../components/MindfulRitualsSection';
 import { RefreshButton } from '../components/RefreshButton';
 import { HomeWeatherPreviewCard } from '../components/HomeWeatherPreviewCard';
+import { IdeaSubmissionSection } from '../components/IdeaFeedback';
 
 function getCalmSalutation(hour: number): string {
   if (hour >= 5 && hour < 11) return 'Chào buổi sáng';
@@ -120,7 +121,7 @@ export function HomePage() {
         });
       }
       try {
-        const entries = await fetchMyDiaryEntries(user.id);
+        const entries = await fetchMyDiaryEntries(user.id, { maxCount: 6 });
         if (reqSeq !== personalSeqRef.current) return;
         setRecentEntries(entries);
       } catch (err) {
@@ -217,6 +218,35 @@ export function HomePage() {
     return null;
   }, [cleanRecentEntries, now]);
 
+  const writingRhythm = useMemo(() => {
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const currentMonthPrefix = todayIso.slice(0, 7);
+    const writtenDates = new Set(cleanRecentEntries.map((e) => e.entryDate).filter(Boolean));
+    const wroteToday = writtenDates.has(todayIso);
+    const thisMonthCount = cleanRecentEntries.filter((e) =>
+      e.entryDate.startsWith(currentMonthPrefix)
+    ).length;
+
+    let streakDays = 0;
+    const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!wroteToday) {
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    while (true) {
+      const iso = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+      if (!writtenDates.has(iso)) break;
+      streakDays += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+
+    return {
+      totalCount: cleanRecentEntries.length,
+      thisMonthCount,
+      streakDays,
+      wroteToday,
+    };
+  }, [cleanRecentEntries, now]);
+
   return (
     <div className="space-y-10 sm:space-y-12 relative">
       {/* Editorial Hero Split */}
@@ -230,12 +260,13 @@ export function HomePage() {
         >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs tracking-wide text-[#6E7D76] dark:text-[#9EB0A8]">
+              <p className="inline-flex items-center gap-2 text-xs tracking-wide text-[#6E7D76] dark:text-[#9EB0A8]">
+                <span className="w-5 h-[2px] rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" aria-hidden="true" />
                 <span>
                   {salutation}
                   {user ? `, ${user.displayName}` : ''}
                 </span>
-                <span className="mx-2" aria-hidden="true">·</span>
+                <span aria-hidden="true">·</span>
                 <span className="capitalize">{dateLabel}</span>
               </p>
               <RefreshButton
@@ -245,16 +276,16 @@ export function HomePage() {
               />
             </div>
 
-            <h1 className="mt-3 font-serif-display text-3xl sm:text-4xl lg:text-[42px] font-semibold leading-[1.18] text-[#18221E] dark:text-[#EEF3F0]">
+            <h1 className="mt-3.5 font-serif-display text-3xl sm:text-4xl lg:text-[46px] font-semibold leading-[1.12] tracking-[-0.02em] text-[#18221E] dark:text-[#EEF3F0]">
               {branding.heroGreeting}
             </h1>
 
-            <p className="mt-4 max-w-xl text-sm sm:text-base text-[#52605A] dark:text-[#9EB0A8] leading-relaxed">
+            <p className="mt-4 max-w-xl text-sm sm:text-[15px] text-[#52605A] dark:text-[#9EB0A8] leading-relaxed">
               {branding.heroDescription}
             </p>
 
-            {/* Unboxed Hairline Pull Quote */}
-            <blockquote className="mt-7 py-4 border-y site-hairline max-w-xl">
+            {/* Editorial Pull Quote Card */}
+            <blockquote className="mt-6 rounded-2xl bg-[#F4F7F5]/95 dark:bg-[#161D1B]/95 border site-hairline px-5 py-4 max-w-xl shadow-2xs">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={quote.text}
@@ -266,7 +297,7 @@ export function HomePage() {
                   <p className="font-serif-display italic text-base sm:text-lg leading-relaxed text-[#18221E] dark:text-[#EEF3F0]">
                     “{quote.text}”
                   </p>
-                  <footer className="mt-2 flex items-center justify-between gap-3 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
+                  <footer className="mt-2.5 flex items-center justify-between gap-3 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
                     <span>{quote.author}</span>
                     <button
                       type="button"
@@ -282,74 +313,78 @@ export function HomePage() {
             </blockquote>
           </div>
 
-          {/* Calm Action Strip */}
-          <div className="mt-7 flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('diary')}
-              className="w-full sm:w-auto justify-center px-5 py-3 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap"
-            >
-              <PenLine className="w-4 h-4" />
-              <span>Viết nhật ký</span>
-            </button>
+          {/* 2-Tier Editorial Action Hierarchy */}
+          <div className="mt-7 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('diary')}
+                className="w-full sm:w-auto justify-center px-5 py-3 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
+              >
+                <PenLine className="w-4 h-4" />
+                <span>Viết nhật ký</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => navigate('voice')}
-              className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
-            >
-              <Mic className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
-              <span>Ghi âm giọng nói</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => navigate('voice')}
+                className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-[transform,background-color] duration-150 active:scale-[0.97] whitespace-nowrap"
+              >
+                <Mic className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                <span>Ghi âm giọng nói</span>
+              </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => navigate(user ? 'memories' : 'community')}
-              className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
-            >
-              {user ? (
-                <>
-                  <BookOpen className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8] shrink-0" />
-                  <span>Xem kỷ niệm</span>
-                </>
-              ) : (
-                <>
-                  <Globe2 className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8] shrink-0" />
-                  <span>Đọc bài cộng đồng</span>
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => navigate(user ? 'memories' : 'community')}
+                className="px-3 py-1.5 min-h-[34px] rounded-xl border site-hairline bg-white/75 dark:bg-[#19201E]/75 hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color,color] duration-150 active:scale-[0.97] whitespace-nowrap"
+              >
+                {user ? (
+                  <>
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span>Xem kỷ niệm</span>
+                  </>
+                ) : (
+                  <>
+                    <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Đọc bài cộng đồng</span>
+                  </>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => navigate('sanctuary3d')}
-              className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl border site-hairline bg-[#EEF4F0]/80 dark:bg-[#1B2522] hover:bg-[#E2EDE7] dark:hover:bg-[#24322E] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
-            >
-              <Box className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
-              <span>Không gian 3D</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => navigate('sanctuary3d')}
+                className="px-3 py-1.5 min-h-[34px] rounded-xl border site-hairline bg-[#EEF4F0]/80 dark:bg-[#1B2522] hover:bg-[#E2EDE7] dark:hover:bg-[#24322E] text-[#18221E] dark:text-[#EEF3F0] text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 active:scale-[0.97] whitespace-nowrap"
+              >
+                <Box className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                <span>Không gian 3D</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => navigate('weather')}
-              className="flex-1 sm:flex-initial justify-center px-4 py-3 min-h-[44px] rounded-xl border site-hairline hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] text-sm font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap"
-            >
-              <CloudSun className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
-              <span>Thời tiết AI</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => navigate('weather')}
+                className="px-3 py-1.5 min-h-[34px] rounded-xl border site-hairline bg-white/75 dark:bg-[#19201E]/75 hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color,color] duration-150 active:scale-[0.97] whitespace-nowrap"
+              >
+                <CloudSun className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                <span>Thời tiết AI</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Right Editorial Image + Understated Audio Strip */}
-        <div className="md:col-span-5 space-y-4">
+        <div className="md:col-span-5 space-y-3.5">
           <figure
             className={
               hasCustomBg ? 'site-paper-sheet rounded-2xl border p-3.5' : ''
             }
           >
-            <div className="aspect-4/3 w-full rounded-2xl overflow-hidden border site-hairline">
+            <div className="aspect-4/3 w-full rounded-2xl overflow-hidden border site-hairline shadow-md shadow-black/6 dark:shadow-black/30">
               <StaticEditorialImage
-                src="/src/assets/images/hero_calm_room_1796570445553.jpg"
+                src="/src/assets/images/hero_calm_room_1796570445553.webp"
                 alt="Góc bàn viết nhật ký buổi sáng"
                 className="w-full h-full object-cover"
                 fallbackTitle={branding.siteName}
@@ -371,7 +406,7 @@ export function HomePage() {
                 />
               ) : (
                 <StaticEditorialImage
-                  src="/src/assets/images/music_calm_corner_1796570445624.jpg"
+                  src="/src/assets/images/music_calm_corner_1796570445624.webp"
                   alt="Góc nghe nhạc thư giãn"
                   className="w-full h-full object-cover"
                 />
@@ -386,9 +421,9 @@ export function HomePage() {
                     ? `${siteTracks.length} bài nhạc`
                     : 'Chưa có nhạc công khai'}
               </p>
-              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] truncate inline-flex items-center gap-1">
+              <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] flex items-center gap-1 min-w-0">
                 <Music className="w-3 h-3 shrink-0 text-[#4C7E6D] dark:text-[#62B89A]" />
-                <span>
+                <span className="truncate">
                   {currentTrack ? currentTrack.artist : 'Trình phát nhạc ở góc dưới'}
                 </span>
               </p>
@@ -397,7 +432,7 @@ export function HomePage() {
               type="button"
               disabled={siteTracks.length === 0}
               onClick={togglePlay}
-              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-40 ${
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-[transform,background-color] duration-150 active:scale-[0.96] disabled:opacity-40 ${
                 isPlaying
                   ? 'site-btn-primary'
                   : 'bg-[#EBF0ED] dark:bg-[#222B28] hover:bg-[#DDE6E1] dark:hover:bg-[#2B3632] text-[#18221E] dark:text-[#EEF3F0]'
@@ -480,7 +515,7 @@ export function HomePage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x site-hairline">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
             {communityHighlights.map((post) => {
               const firstMood = post.moods[0] ? MOOD_MAP[post.moods[0]] : null;
               const moodText = post.moods
@@ -491,8 +526,15 @@ export function HomePage() {
               return (
                 <article
                   key={post.id}
+                  tabIndex={0}
                   onClick={() => openCommunityPost(post.id)}
-                  className="group cursor-pointer py-5 first:pt-0 last:pb-0 md:py-0 md:px-6 md:first:pl-0 md:last:pr-0 flex flex-col justify-between gap-4 rounded-xl transition-all duration-200 hover:bg-[#EBF0ED]/35 dark:hover:bg-[#1E2724]/45"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openCommunityPost(post.id);
+                    }
+                  }}
+                  className="group cursor-pointer site-paper-sheet site-card-hover rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-4 hover:border-[#4C7E6D]/45 focus-visible:outline-2 focus-visible:outline-[var(--accent-sage-deep)]"
                 >
                   <div>
                     <div className="flex items-center gap-2 text-xs text-[#52605A] dark:text-[#9EB0A8]">
@@ -527,7 +569,7 @@ export function HomePage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-[#6E7D76] dark:text-[#9EB0A8] pt-2">
+                  <div className="flex items-center justify-between text-xs text-[#6E7D76] dark:text-[#9EB0A8] pt-3 border-t site-hairline">
                     <span className="inline-flex items-center gap-1.5 truncate">
                       {firstMood && (
                         <span
@@ -565,6 +607,48 @@ export function HomePage() {
               : 'pt-8 border-t site-hairline grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10'
           }
         >
+          {/* Quiet Personal Writing Rhythm Strip (Zero-pill unboxed metadata) */}
+          {!loadingPersonal && (
+            <div className="md:col-span-12 pb-5 border-b site-hairline flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                <span className="font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                  Nhịp viết của bạn
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums">
+                  {writingRhythm.streakDays > 0
+                    ? `Chuỗi ${writingRhythm.streakDays} ngày liên tiếp`
+                    : 'Chưa có chuỗi ngày liên tiếp'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums">
+                  {writingRhythm.thisMonthCount} bài trong tháng này
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums">
+                  {writingRhythm.totalCount} kỷ niệm đã lưu
+                </span>
+              </div>
+
+              <div className="text-xs">
+                {writingRhythm.wroteToday ? (
+                  <span className="text-[#4C7E6D] dark:text-[#62B89A] font-medium">
+                    Đã viết trang nhật ký hôm nay
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate('diary')}
+                    className="inline-flex items-center gap-1.5 font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:underline"
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    <span>Ghi vài dòng cho hôm nay</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Recent Moods */}
           <div className="md:col-span-5 lg:col-span-4 md:border-r md:pr-6 lg:pr-8 site-hairline">
             <div className="flex items-center justify-between gap-2 mb-5">
@@ -690,9 +774,11 @@ export function HomePage() {
                   const visLabel =
                     entry.visibility === 'public'
                       ? 'Công khai'
-                      : entry.visibility === 'draft'
-                        ? 'Bản nháp'
-                        : 'Riêng tư';
+                      : entry.visibility === 'friends'
+                        ? 'Bạn thân'
+                        : entry.visibility === 'draft'
+                          ? 'Bản nháp'
+                          : 'Riêng tư';
 
                   return (
                     <article
@@ -801,7 +887,7 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => openAuthModal()}
-            className="px-6 py-3 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+            className="px-6 py-3 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium whitespace-nowrap shrink-0"
           >
             Đăng nhập / Tạo tài khoản
           </button>
@@ -813,6 +899,9 @@ export function HomePage() {
 
       {/* Pinterest-Style Chill Gallery */}
       <ChillGallerySection hasCustomBg={hasCustomBg} />
+
+      {/* Member Ideas & Suggestions */}
+      <IdeaSubmissionSection hasCustomBg={hasCustomBg} />
     </div>
   );
 }

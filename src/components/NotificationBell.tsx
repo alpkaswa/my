@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react';
 import {
   Bell,
   Bookmark,
   Check,
   CheckCheck,
   Heart,
+  Lightbulb,
   MessageCircle,
   Settings,
   Trash2,
@@ -45,6 +47,7 @@ function getNotificationMessage(n: AppNotification): string {
   if (n.type === 'comment') return 'đã bình luận bài viết của bạn';
   if (n.type === 'reply') return 'đã trả lời bình luận của bạn';
   if (n.type === 'follow') return 'đã bắt đầu theo dõi bạn';
+  if (n.type === 'system') return 'đã phản hồi ý tưởng của bạn';
   return 'đã thích bài viết của bạn';
 }
 
@@ -68,6 +71,7 @@ export function NotificationBell({
     deleteNotification,
     updateNotificationPrefs,
     openCommunityPost,
+    openIdeaModal,
     navigate,
     showToast,
     readingPanelOpen,
@@ -76,7 +80,48 @@ export function NotificationBell({
   const [open, setOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [filter, setFilter] = useState<FilterKind>('all');
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  const prevOpenRef = useRef(false);
+
+  const { refs: floatingRefs, floatingStyles } = useFloating({
+    open: open && isDesktop,
+    onOpenChange: setOpen,
+    placement: 'bottom-end',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(8),
+      flip({ padding: 12 }),
+      shift({ padding: 12 }),
+      size({
+        padding: 12,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.setProperty('--notif-max-h', `${Math.max(260, availableHeight)}px`);
+        },
+      }),
+    ],
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  onOpenChangeRef.current = onOpenChange;
+
+  useEffect(() => {
+    if (prevOpenRef.current !== open) {
+      prevOpenRef.current = open;
+      onOpenChangeRef.current?.(open);
+    }
+  }, [open]);
 
   useBodyScrollLock(compact && open);
 
@@ -126,6 +171,11 @@ export function NotificationBell({
       markNotificationRead(n.id);
     }
     if (!n.entryId) {
+      if (n.type === 'system') {
+        setOpen(false);
+        openIdeaModal();
+        return;
+      }
       if (n.type === 'follow') {
         setOpen(false);
         if (n.actorId) {
@@ -155,17 +205,18 @@ export function NotificationBell({
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={floatingRefs.setReference}
         type="button"
+        aria-expanded={open}
         onClick={() => {
           const next = !open;
           setOpen(next);
-          onOpenChange?.(next);
           if (next) {
             setShowSettings(false);
             refreshNotifications();
           }
         }}
-        className={`relative flex items-center justify-center rounded-xl transition-colors ${
+        className={`relative flex items-center justify-center rounded-xl transition-colors active:scale-[0.97] ${
           compact
             ? 'min-w-[32px] min-[400px]:min-w-[40px] min-h-[44px] text-[#52605A] dark:text-[#9EB0A8]'
             : 'min-w-[40px] min-h-[40px] bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
@@ -189,21 +240,36 @@ export function NotificationBell({
         {open && (
           <>
             {/* Mobile backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.14 }}
-              onClick={() => setOpen(false)}
-              className="md:hidden fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px]"
-            />
+            {!isDesktop && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.14 }}
+                onClick={() => setOpen(false)}
+                className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px]"
+              />
+            )}
 
+            <div
+              ref={isDesktop ? floatingRefs.setFloating : undefined}
+              style={isDesktop ? floatingStyles : undefined}
+              className={
+                isDesktop
+                  ? 'z-50'
+                  : 'fixed inset-x-3 top-14 z-50'
+              }
+            >
             <motion.div
-              initial={{ opacity: 0, y: 8, scale: 0.985 }}
+              initial={{ opacity: 0, y: 6, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.985 }}
+              exit={{ opacity: 0, y: 4, scale: 0.96 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed inset-x-3 top-14 md:inset-x-auto md:top-12 md:right-0 md:absolute z-50 md:w-[410px] max-h-[calc(100dvh-5rem)] md:max-h-[540px] flex flex-col rounded-2xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/10 dark:shadow-black/35 overflow-hidden"
+              className={`flex flex-col rounded-2xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/10 dark:shadow-black/35 overflow-hidden ${
+                isDesktop
+                  ? 'origin-top-right w-[410px] max-h-[min(540px,var(--notif-max-h,calc(100dvh-5.5rem)))]'
+                  : 'origin-top w-full max-h-[calc(100dvh-5rem)]'
+              }`}
             >
               {/* Header */}
               <div className="px-4 py-3.5 border-b border-[#DCE4DF] dark:border-[#2B3632] flex items-center justify-between gap-2 shrink-0">
@@ -383,7 +449,7 @@ export function NotificationBell({
                   </div>
 
                   {/* Notifications List */}
-                  <div className="overflow-y-auto overscroll-contain flex-1 divide-y divide-[#DCE4DF]/70 dark:divide-[#2B3632]">
+                  <div className="overflow-y-auto overscroll-contain flex-1">
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
                         key={filter}
@@ -391,6 +457,11 @@ export function NotificationBell({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, transition: { duration: 0.08 } }}
                         transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className={
+                          filtered.length > 0 && !(notificationsLoading && notifications.length === 0)
+                            ? 'divide-y divide-[#DCE4DF]/70 dark:divide-[#2B3632]'
+                            : undefined
+                        }
                       >
                     {notificationsLoading && notifications.length === 0 ? (
                       <div className="p-6 space-y-3">
@@ -412,6 +483,7 @@ export function NotificationBell({
                         const isBookmark = n.type === 'post_bookmark';
                         const isComment = n.type === 'comment' || n.type === 'reply';
                         const isFollow = n.type === 'follow';
+                        const isSystem = n.type === 'system';
                         return (
                           <div
                             key={n.id}
@@ -435,7 +507,7 @@ export function NotificationBell({
                               />
                               <span
                                 className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-white dark:border-[#19201E] flex items-center justify-center ${
-                                  isBookmark || isComment || isFollow
+                                  isBookmark || isComment || isFollow || isSystem
                                     ? 'bg-[#4C7E6D] text-white'
                                     : 'bg-[#C9685D] text-white'
                                 }`}
@@ -447,6 +519,8 @@ export function NotificationBell({
                                   <MessageCircle className="w-2.5 h-2.5 fill-current" />
                                 ) : isFollow ? (
                                   <UserPlus className="w-2.5 h-2.5" />
+                                ) : isSystem ? (
+                                  <Lightbulb className="w-2.5 h-2.5" />
                                 ) : (
                                   <Heart className="w-2.5 h-2.5 fill-current" />
                                 )}
@@ -465,7 +539,7 @@ export function NotificationBell({
                                   <span>{getNotificationMessage(n)}</span>
                                 </p>
 
-                                {(n.type === 'comment_like' || n.type === 'comment' || n.type === 'reply') && n.commentExcerpt && (
+                                {(n.type === 'comment_like' || n.type === 'comment' || n.type === 'reply' || n.type === 'system') && n.commentExcerpt && (
                                   <p className="mt-1 text-[11px] text-[#52605A] dark:text-[#9EB0A8] italic line-clamp-2">
                                     “{n.commentExcerpt}”
                                   </p>
@@ -501,15 +575,25 @@ export function NotificationBell({
                                         : 'Xem bài viết'}
                                     </button>
                                   ) : (
-                                    n.type === 'follow' &&
-                                    n.actorId && (
+                                    n.type === 'system' ? (
                                       <button
                                         type="button"
                                         onClick={() => handleOpenNotification(n)}
                                         className="px-2 py-1 rounded-md text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
                                       >
-                                        Xem trang cá nhân
+                                        Xem phản hồi
                                       </button>
+                                    ) : (
+                                      n.type === 'follow' &&
+                                      n.actorId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenNotification(n)}
+                                          className="px-2 py-1 rounded-md text-[11px] font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#EBF0ED]/80 dark:hover:bg-[#222B28] whitespace-nowrap"
+                                        >
+                                          Xem trang cá nhân
+                                        </button>
+                                      )
                                     )
                                   )}
 
@@ -548,6 +632,7 @@ export function NotificationBell({
               )}
               </AnimatePresence>
             </motion.div>
+            </div>
           </>
         )}
       </AnimatePresence>

@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Pause,
   PenLine,
@@ -322,13 +323,20 @@ export const MindfulRitualsSection = memo(function MindfulRitualsSection({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setPatternId(id)}
-                  className={`px-2 py-2 min-h-[38px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                  className={`relative px-2 py-2 min-h-[38px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
                     active
-                      ? 'bg-white dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
+                      ? 'text-[#18221E] dark:text-[#EEF3F0]'
                       : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                   }`}
                 >
-                  {BREATH_PATTERNS[id].label}
+                  {active && (
+                    <motion.span
+                      layoutId="mindful-breath-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#222B28] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10 truncate">{BREATH_PATTERNS[id].label}</span>
                 </button>
               );
             })}
@@ -478,25 +486,38 @@ export const MindfulRitualsSection = memo(function MindfulRitualsSection({
               </button>
             </div>
 
-            {drawnSlip ? (
-              <div
-                key={drawnSlip.id}
-                className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-4 space-y-1.5 page-enter"
-              >
-                <p className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
-                  {formatVietnameseDateFull(drawnSlip.date)}
-                </p>
-                <p className="font-serif-display italic text-sm sm:text-base text-[#18221E] dark:text-[#EEF3F0] leading-relaxed">
-                  “{drawnSlip.text}”
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-xl bg-[#F6F8F7]/70 dark:bg-[#141A18]/70 border site-hairline p-4 text-xs text-[#6E7D76] dark:text-[#9EB0A8]">
-                {allSlips.length > 0
-                  ? `Bạn đang có ${allSlips.length} mảnh ghi chú biết ơn. Bấm rút ngẫu nhiên để đọc lại một kỷ niệm đẹp.`
-                  : 'Hũ ghi chú đang chờ mảnh giấy đầu tiên của bạn hôm nay.'}
-              </div>
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              {drawnSlip ? (
+                <motion.div
+                  key={drawnSlip.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="rounded-xl bg-[#F6F8F7] dark:bg-[#141A18] border site-hairline p-4 space-y-1.5"
+                >
+                  <p className="text-[11px] font-mono-nums text-[#6E7D76] dark:text-[#9EB0A8]">
+                    {formatVietnameseDateFull(drawnSlip.date)}
+                  </p>
+                  <p className="font-serif-display italic text-sm sm:text-base text-[#18221E] dark:text-[#EEF3F0] leading-relaxed">
+                    “{drawnSlip.text}”
+                  </p>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="empty-drawn-slip"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                  transition={{ duration: 0.18 }}
+                  className="rounded-xl bg-[#F6F8F7]/70 dark:bg-[#141A18]/70 border site-hairline p-4 text-xs text-[#6E7D76] dark:text-[#9EB0A8]"
+                >
+                  {allSlips.length > 0
+                    ? `Bạn đang có ${allSlips.length} mảnh ghi chú biết ơn. Bấm rút ngẫu nhiên để đọc lại một kỷ niệm đẹp.`
+                    : 'Hũ ghi chú đang chờ mảnh giấy đầu tiên của bạn hôm nay.'}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>

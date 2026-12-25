@@ -14,11 +14,14 @@
     --btn-bg: #4C7E6D;
     --accent-taupe: #6E7D76;
     --border-hairline: #DCE4DF;
-    --site-font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
-    --reading-font: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    --site-font-body: 'Manrope', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --site-font-display: 'Source Serif 4', 'Lora', Georgia, serif;
+    --reading-font: 'Manrope', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --reading-size: 16px;
     --reading-line-height: 1.75;
     --reading-letter-spacing: 0em;
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .dark {
@@ -41,11 +44,16 @@
 
   body {
     font-family: var(--site-font-body);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow-x: clip;
     transition: background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), color 0.22s cubic-bezier(0.16, 1, 0.3, 1);
     text-rendering: optimizeLegibility;
+  }
+
+  .dark body {
+    letter-spacing: 0.008em;
   }
 
   button,
@@ -63,6 +71,21 @@
     cursor: pointer;
   }
 
+  ::selection {
+    background-color: color-mix(in srgb, var(--accent-sage-deep) 24%, transparent);
+    color: var(--text-primary);
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'] {
+    caret-color: var(--accent-sage-deep);
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
@@ -72,16 +95,30 @@
     outline-offset: 2px;
   }
 
-  h1, h2, h3, .font-serif-display {
-    font-family: 'Playfair Display', Georgia, serif;
+  h1, h2, .font-serif-display {
+    font-family: var(--site-font-display);
+    font-optical-sizing: auto;
+    letter-spacing: -0.014em;
+  }
+
+  h1 {
+    letter-spacing: -0.02em;
+    line-height: 1.22;
   }
 
   h1, h2 {
     text-wrap: balance;
   }
 
+  h3, h4,
+  h3.font-serif-display,
+  h4.font-serif-display {
+    font-family: var(--site-font-body);
+    letter-spacing: -0.012em;
+  }
+
   .font-mono-nums {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
 
@@ -126,11 +163,10 @@
 
 .site-card-hover {
   transition:
-    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.22s var(--ease-out-quart),
+    box-shadow 0.22s var(--ease-out-quart),
     border-color 0.2s ease,
     background-color 0.22s ease;
-  will-change: transform;
 }
 
 .site-card-hover:active {
@@ -155,7 +191,7 @@
 .site-btn-primary {
   background-color: var(--btn-bg);
   color: #FFFFFF;
-  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, filter 0.16s ease, opacity 0.15s ease, box-shadow 0.16s ease;
+  transition: transform 0.15s var(--ease-out-expo), background-color 0.16s ease, filter 0.16s ease, opacity 0.15s ease, box-shadow 0.16s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -166,7 +202,7 @@
 }
 
 .site-btn-primary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .no-scrollbar {
@@ -220,7 +256,43 @@
   animation: pageEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes sheetSlideInRight {
+  from {
+    opacity: 0.7;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sheet-slide-right {
+  animation: sheetSlideInRight 0.22s var(--ease-out-expo) both;
+}
+
+@keyframes tooltipFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.tooltip-fade-in {
+  animation: tooltipFadeIn 0.14s var(--ease-out-expo) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .sheet-slide-right,
+  .tooltip-fade-in {
+    animation: none;
+  }
+
   .site-card,
   .site-paper-sheet,
   .site-card-hover,

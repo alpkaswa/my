@@ -29,6 +29,7 @@ import {
   AudioLines,
   ChevronDown,
   ChevronUp,
+  Lightbulb,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -42,6 +43,7 @@ import {
   adminDeletePlaylist,
   adminDeletePublicComment,
   adminDeletePublicPost,
+  adminDeleteSiteIdea,
   adminDeleteUserAccountData,
   adminExportSystemBackup,
   adminFetchSystemLogs,
@@ -59,10 +61,12 @@ import {
   adminToggleHidePost,
   adminUpdateAmbientTrack,
   adminUpdateMusicTrack,
+  adminUpdateSiteIdea,
   adminUploadAmbientTrack,
   adminUploadMusicTrack,
   fetchAdminModerationData,
   fetchAdminOverview,
+  fetchAdminSiteIdeas,
   fetchAdminUsers,
   fetchMyDiaryEntry,
   saveDiaryEntry,
@@ -78,18 +82,26 @@ import {
   DEFAULT_APPEARANCE,
   DEFAULT_BRANDING,
   FONT_OPTIONS,
+  SITE_IDEA_CATEGORIES,
+  SITE_IDEA_STATUS_META,
   THEME_PRESETS,
   type DiaryEntry,
+  type PostVisibility,
   type SiteAmbientTrack,
   type SiteAppearanceConfig,
   type SiteBrandingConfig,
+  type SiteIdea,
+  type SiteIdeaCategory,
+  type SiteIdeaStatus,
   type SiteMusicTrack,
   type ThemePresetId,
 } from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
+import { BrandLogo } from '../components/BrandLogo';
+import { IdeaStatusIcon } from '../components/IdeaFeedback';
 import { RefreshButton } from '../components/RefreshButton';
 
-type AdminTab = 'overview' | 'users' | 'moderation' | 'music' | 'appearance' | 'system';
+type AdminTab = 'overview' | 'users' | 'moderation' | 'ideas' | 'music' | 'appearance' | 'system';
 
 function toSafeHexColor(value: string | undefined, fallback: string): string {
   const trimmed = (value || '').trim();
@@ -170,7 +182,7 @@ export function AdminDashboardPage() {
   const [editingFullEntry, setEditingFullEntry] = useState<DiaryEntry | null>(null);
   const [editPostTitle, setEditPostTitle] = useState('');
   const [editPostContent, setEditPostContent] = useState('');
-  const [editPostVis, setEditPostVis] = useState<'public' | 'private' | 'draft'>('public');
+  const [editPostVis, setEditPostVis] = useState<PostVisibility>('public');
   const [loadingEditEntry, setLoadingEditEntry] = useState(false);
   const [savingPostEdit, setSavingPostEdit] = useState(false);
 
@@ -229,6 +241,16 @@ export function AdminDashboardPage() {
   const [uploadingAsset, setUploadingAsset] = useState<'home_bg' | 'community_bg' | 'logo' | null>(
     null
   );
+
+  // Ideas & Feedback
+  const [ideasList, setIdeasList] = useState<SiteIdea[]>([]);
+  const [ideasLoading, setIdeasLoading] = useState(false);
+  const [ideasError, setIdeasError] = useState<string | null>(null);
+  const [ideaSearch, setIdeaSearch] = useState('');
+  const [ideaStatusFilter, setIdeaStatusFilter] = useState<'all' | SiteIdeaStatus>('all');
+  const [ideaCategoryFilter, setIdeaCategoryFilter] = useState<'all' | SiteIdeaCategory>('all');
+  const [ideaNoteDrafts, setIdeaNoteDrafts] = useState<Record<string, string>>({});
+  const [savingIdeaId, setSavingIdeaId] = useState<string | null>(null);
 
   // System logs & backup
   const [allLogs, setAllLogs] = useState<AdminLogRow[]>([]);
@@ -361,6 +383,34 @@ export function AdminDashboardPage() {
     [showToast]
   );
 
+  const loadIdeas = useCallback(
+    async (options?: { throwOnError?: boolean }) => {
+      setIdeasLoading(true);
+      setIdeasError(null);
+      try {
+        const items = await fetchAdminSiteIdeas();
+        setIdeasList(items);
+        setIdeaNoteDrafts((prev) => {
+          const next = { ...prev };
+          items.forEach((item) => {
+            if (!(item.id in next)) {
+              next[item.id] = item.adminNote;
+            }
+          });
+          return next;
+        });
+      } catch (err) {
+        const msg = getFriendlyFirebaseErrorMessage(err, 'Không thể tải danh sách ý tưởng góp ý.');
+        setIdeasError(msg);
+        if (options?.throwOnError) throw err;
+        showToast(msg, 'error');
+      } finally {
+        setIdeasLoading(false);
+      }
+    },
+    [showToast]
+  );
+
   const loadLogs = useCallback(
     async (options?: { throwOnError?: boolean }) => {
       setLogsLoading(true);
@@ -389,10 +439,12 @@ export function AdminDashboardPage() {
     if (tab === 'overview') tasks.push(loadOverview({ throwOnError: true }));
     if (tab === 'users') tasks.push(loadUsers({ throwOnError: true }));
     if (tab === 'moderation') tasks.push(loadModeration({ throwOnError: true }));
+    if (tab === 'ideas') tasks.push(loadIdeas({ throwOnError: true }));
     if (tab === 'music') tasks.push(loadMusic({ throwOnError: true }));
     if (tab === 'system') tasks.push(loadLogs({ throwOnError: true }));
     await Promise.all(tasks);
   }, [
+    loadIdeas,
     loadLogs,
     loadModeration,
     loadMusic,
@@ -408,18 +460,20 @@ export function AdminDashboardPage() {
     if (tab === 'overview') void loadOverview();
     if (tab === 'users') void loadUsers();
     if (tab === 'moderation') void loadModeration();
+    if (tab === 'ideas') void loadIdeas();
     if (tab === 'music') void loadMusic();
     if (tab === 'system') void loadLogs();
-  }, [tab, loadOverview, loadUsers, loadModeration, loadMusic, loadLogs]);
+  }, [tab, loadOverview, loadUsers, loadModeration, loadIdeas, loadMusic, loadLogs]);
 
   useEffect(() => {
     if (communityVersion === 0 && musicVersion === 0 && profileVersion === 0) return;
     if (tab === 'overview') void loadOverview();
     if (tab === 'users') void loadUsers();
     if (tab === 'moderation') void loadModeration();
+    if (tab === 'ideas') void loadIdeas();
     if (tab === 'music') void loadMusic();
     if (tab === 'system') void loadLogs();
-  }, [communityVersion, musicVersion, profileVersion, tab, loadOverview, loadUsers, loadModeration, loadMusic, loadLogs]);
+  }, [communityVersion, musicVersion, profileVersion, tab, loadOverview, loadUsers, loadModeration, loadIdeas, loadMusic, loadLogs]);
 
   useEffect(() => {
     if (!user) return;
@@ -525,6 +579,7 @@ export function AdminDashboardPage() {
         tags: editingFullEntry?.tags || [],
         images: editingFullEntry?.images || [],
         visibility: editPostVis,
+        allowedViewerIds: editPostVis === 'friends' ? editingFullEntry?.allowedViewerIds : undefined,
         isFavorite: editingFullEntry?.isFavorite ?? false,
       });
       setEditingPost(null);
@@ -605,6 +660,44 @@ export function AdminDashboardPage() {
     } catch {
       showToast('Không thể cập nhật báo cáo.', 'error');
     }
+  };
+
+  // Ideas Actions
+  const handleUpdateIdea = async (idea: SiteIdea, nextStatus: SiteIdeaStatus) => {
+    const draftNote = ideaNoteDrafts[idea.id] ?? idea.adminNote;
+    setSavingIdeaId(idea.id);
+    try {
+      const updated = await adminUpdateSiteIdea(user, idea, {
+        status: nextStatus,
+        adminNote: draftNote,
+      });
+      setIdeasList((prev) => prev.map((item) => (item.id === idea.id ? updated : item)));
+      setIdeaNoteDrafts((prev) => ({ ...prev, [idea.id]: updated.adminNote }));
+      void loadOverview();
+      showToast('Đã cập nhật trạng thái và phản hồi ý tưởng.', 'success');
+    } catch (err) {
+      showToast(
+        getFriendlyFirebaseErrorMessage(err, 'Không thể cập nhật ý tưởng.'),
+        'error'
+      );
+    } finally {
+      setSavingIdeaId(null);
+    }
+  };
+
+  const handleDeleteIdea = (idea: SiteIdea) => {
+    confirmAction({
+      title: 'Xóa ý tưởng góp ý này?',
+      description: `Ý tưởng "${idea.title}" sẽ bị xóa khỏi hòm thư quản trị.`,
+      confirmLabel: 'Xóa ý tưởng',
+      dangerous: true,
+      onConfirm: async () => {
+        await adminDeleteSiteIdea(user, idea);
+        setIdeasList((prev) => prev.filter((item) => item.id !== idea.id));
+        void loadOverview();
+        showToast('Đã xóa ý tưởng.', 'info');
+      },
+    });
   };
 
   // Music Actions
@@ -1089,14 +1182,34 @@ export function AdminDashboardPage() {
     }
   };
 
-  const tabs: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
+  const tabs: { id: AdminTab; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
     { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
     { id: 'users', label: 'Tài khoản', icon: Users },
     { id: 'moderation', label: 'Nội dung & Báo cáo', icon: FileText },
+    {
+      id: 'ideas',
+      label: 'Ý tưởng góp ý',
+      icon: Lightbulb,
+      count: stats?.newIdeasCount || undefined,
+    },
     { id: 'music', label: 'Nhạc & Nhạc nền', icon: Music },
     { id: 'appearance', label: 'Giao diện & Thương hiệu', icon: Palette },
     { id: 'system', label: 'Nhật ký & Sao lưu', icon: Database },
   ];
+
+  const filteredIdeas = ideasList.filter((item) => {
+    if (ideaStatusFilter !== 'all' && item.status !== ideaStatusFilter) return false;
+    if (ideaCategoryFilter !== 'all' && item.category !== ideaCategoryFilter) return false;
+    const q = ideaSearch.trim().toLowerCase();
+    if (!q) return true;
+    const authorLabel = item.isAnonymous ? 'ẩn danh' : item.authorName.toLowerCase();
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.content.toLowerCase().includes(q) ||
+      authorLabel.includes(q) ||
+      item.adminNote.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-8">
@@ -1106,7 +1219,7 @@ export function AdminDashboardPage() {
             Bảng điều khiển Quản trị viên
           </h1>
           <p className="mt-2 text-sm sm:text-base text-[#52605A] dark:text-[#9EB0A8]">
-            Quản lý thành viên, kiểm duyệt cộng đồng, thư viện nhạc nền và tùy biến giao diện website.
+            Quản lý thành viên, kiểm duyệt cộng đồng, đọc ý tưởng góp ý, thư viện nhạc nền và tùy biến giao diện website.
           </p>
         </div>
         <RefreshButton
@@ -1133,6 +1246,11 @@ export function AdminDashboardPage() {
             >
               <Icon className={`w-4 h-4 ${active ? 'text-[#4C7E6D] dark:text-[#62B89A]' : ''}`} />
               <span>{t.label}</span>
+              {typeof t.count === 'number' && t.count > 0 && (
+                <span className="font-mono-nums text-[11px] font-semibold text-[#4C7E6D] dark:text-[#62B89A]">
+                  ({t.count})
+                </span>
+              )}
               {active && (
                 <motion.span
                   layoutId="admin-tab-underline"
@@ -1265,6 +1383,31 @@ export function AdminDashboardPage() {
                 </motion.div>
               )}
             </AnimatePresence>
+          </section>
+
+          <section className="site-paper-sheet rounded-2xl border p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-[#EAF2EE] dark:bg-[#1E2E28] text-[#4C7E6D] dark:text-[#62B89A] flex items-center justify-center shrink-0">
+                <Lightbulb className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  Hòm thư ý tưởng từ mọi người
+                </p>
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] font-mono-nums">
+                  {stats.newIdeasCount > 0
+                    ? `${stats.newIdeasCount} ý tưởng mới đang chờ bạn đọc và phản hồi`
+                    : 'Chưa có ý tưởng mới nào chờ đọc'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('ideas')}
+              className="px-4 py-2 min-h-[40px] rounded-xl border site-hairline text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
+            >
+              Mở mục Ý tưởng góp ý
+            </button>
           </section>
         </div>
       )}
@@ -1650,9 +1793,11 @@ export function AdminDashboardPage() {
                       {p.authorName} · {p.entryDate} ·{' '}
                       {p.visibility === 'public'
                         ? 'Công khai'
-                        : p.visibility === 'draft'
-                          ? 'Bản nháp'
-                          : 'Riêng tư'}
+                        : p.visibility === 'friends'
+                          ? 'Bạn thân'
+                          : p.visibility === 'draft'
+                            ? 'Bản nháp'
+                            : 'Riêng tư'}
                       {p.isFeatured && ' · Nổi bật'}
                       {p.hiddenByAdmin && ' · Đang ẩn khỏi cộng đồng'}
                     </p>
@@ -1753,6 +1898,230 @@ export function AdminDashboardPage() {
         </div>
       )}
 
+      {/* TAB 3.5: MEMBER IDEAS & FEEDBACK */}
+      {tab === 'ideas' && (
+        <div className="space-y-6">
+          <section className="site-paper-sheet rounded-2xl border p-4 sm:p-6 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                  Ý tưởng &amp; Góp ý từ thành viên ({filteredIdeas.length})
+                </h2>
+                <p className="mt-1 text-xs text-[#52605A] dark:text-[#9EB0A8] font-mono-nums">
+                  {ideasList.filter((i) => i.status === 'new').length} chờ đọc ·{' '}
+                  {ideasList.filter((i) => i.status === 'reviewing').length} đang xem xét ·{' '}
+                  {ideasList.filter((i) => i.status === 'accepted').length} tiếp nhận ·{' '}
+                  {ideasList.filter((i) => i.status === 'done').length} đã thực hiện
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[200px] sm:w-56">
+                  <Search className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ideaSearch}
+                    onChange={(e) => setIdeaSearch(e.target.value)}
+                    placeholder="Tìm tiêu đề, nội dung..."
+                    className="w-full pl-9 pr-3 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-xs"
+                  />
+                </div>
+                <select
+                  value={ideaStatusFilter}
+                  onChange={(e) => setIdeaStatusFilter(e.target.value as 'all' | SiteIdeaStatus)}
+                  className="px-3 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-xs"
+                  aria-label="Lọc theo trạng thái ý tưởng"
+                >
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="new">Chờ Admin đọc</option>
+                  <option value="reviewing">Đang xem xét</option>
+                  <option value="accepted">Đã tiếp nhận</option>
+                  <option value="done">Đã thực hiện</option>
+                </select>
+                <select
+                  value={ideaCategoryFilter}
+                  onChange={(e) => setIdeaCategoryFilter(e.target.value as 'all' | SiteIdeaCategory)}
+                  className="px-3 py-2 min-h-[40px] rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-xs"
+                  aria-label="Lọc theo chủ đề ý tưởng"
+                >
+                  <option value="all">Tất cả chủ đề</option>
+                  <option value="feature">{SITE_IDEA_CATEGORIES.feature.label}</option>
+                  <option value="ui">{SITE_IDEA_CATEGORIES.ui.label}</option>
+                  <option value="bug">{SITE_IDEA_CATEGORIES.bug.label}</option>
+                  <option value="other">{SITE_IDEA_CATEGORIES.other.label}</option>
+                </select>
+              </div>
+            </div>
+
+            {ideasError && (
+              <div className="rounded-xl border border-[#ECCAC7] dark:border-[#543130] bg-[#FDF5F4] dark:bg-[#332020] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#B55654] dark:text-[#E58E87]">
+                <span>{ideasError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadIdeas()}
+                  className="px-3 py-1.5 rounded-lg site-btn-primary text-xs font-medium text-white"
+                >
+                  Thử tải lại
+                </button>
+              </div>
+            )}
+
+            {ideasLoading && ideasList.length === 0 ? (
+              <div className="space-y-3 py-2">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-28 rounded-xl bg-[#EBF0ED] dark:bg-[#222B28] animate-pulse" />
+                ))}
+              </div>
+            ) : filteredIdeas.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Lightbulb className="w-7 h-7 text-[#6E7D76] mx-auto opacity-70" />
+                <p className="text-sm font-medium text-[#18221E] dark:text-[#EEF3F0]">
+                  Chưa có ý tưởng phù hợp bộ lọc
+                </p>
+                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                  Khi thành viên gửi góp ý ở trang chủ hoặc hòm thư ý tưởng, toàn bộ nội dung sẽ xuất hiện tại đây.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y site-hairline">
+                {filteredIdeas.map((idea) => {
+                  const statusMeta = SITE_IDEA_STATUS_META[idea.status];
+                  const draftNote = ideaNoteDrafts[idea.id] ?? idea.adminNote;
+                  const noteDirty = draftNote.trim() !== idea.adminNote.trim();
+                  const busy = savingIdeaId === idea.id;
+
+                  return (
+                    <article key={idea.id} className="py-5 first:pt-1 last:pb-1 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          {idea.isAnonymous ? (
+                            <div className="w-9 h-9 rounded-full bg-[#EBF0ED] dark:bg-[#222B28] border site-hairline flex items-center justify-center text-xs font-semibold text-[#52605A] dark:text-[#9EB0A8] shrink-0">
+                              ?
+                            </div>
+                          ) : (
+                            <UserAvatar
+                              avatarId={idea.authorAvatarId}
+                              name={idea.authorName}
+                              sizeClass="w-9 h-9"
+                              thumb
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#52605A] dark:text-[#9EB0A8]">
+                              {idea.isAnonymous ? (
+                                <span className="font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                                  Thành viên ẩn danh
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate('profile', { profileUserId: idea.authorId })}
+                                  className="font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:underline"
+                                >
+                                  {idea.authorName}
+                                </button>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <span>{SITE_IDEA_CATEGORIES[idea.category].label}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-nums">
+                                {new Date(idea.createdAt).toLocaleString('vi-VN')}
+                              </span>
+                            </div>
+                            <h3 className="mt-1 font-serif-display text-lg font-semibold text-[#18221E] dark:text-[#EEF3F0] leading-snug">
+                              {idea.title}
+                            </h3>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 self-start shrink-0">
+                          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${statusMeta.toneClass}`}>
+                            <IdeaStatusIcon status={idea.status} className="w-3.5 h-3.5" />
+                            <span>{statusMeta.label}</span>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteIdea(idea)}
+                            className="p-2 min-w-[36px] min-h-[36px] rounded-lg text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] transition-colors disabled:opacity-50"
+                            title="Xóa ý tưởng"
+                            aria-label="Xóa ý tưởng"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-sm text-[#18221E] dark:text-[#EEF3F0] leading-relaxed whitespace-pre-wrap pl-12">
+                        {idea.content}
+                      </p>
+
+                      <div className="pl-12 space-y-2.5">
+                        <textarea
+                          rows={2}
+                          maxLength={1000}
+                          value={draftNote}
+                          onChange={(e) =>
+                            setIdeaNoteDrafts((prev) => ({
+                              ...prev,
+                              [idea.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Viết phản hồi hoặc ghi chú gửi lại người góp ý (nếu có)..."
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-xs text-[#18221E] dark:text-[#EEF3F0] placeholder:text-[#6E7D76]/80"
+                        />
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { id: 'new', label: 'Chờ đọc' },
+                                { id: 'reviewing', label: 'Đang xem xét' },
+                                { id: 'accepted', label: 'Tiếp nhận' },
+                                { id: 'done', label: 'Đã thực hiện' },
+                              ] as { id: SiteIdeaStatus; label: string }[]
+                            ).map((st) => {
+                              const current = idea.status === st.id;
+                              return (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleUpdateIdea(idea, st.id)}
+                                  className={`px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+                                    current
+                                      ? 'site-btn-primary border-transparent text-white'
+                                      : 'site-hairline text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'
+                                  }`}
+                                >
+                                  {st.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {noteDirty && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleUpdateIdea(idea, idea.status)}
+                              className="px-3.5 py-1.5 min-h-[36px] rounded-lg site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{busy ? 'Đang lưu...' : 'Lưu phản hồi'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {/* TAB 4: SHARED WEBSITE MUSIC LIBRARY & INDEPENDENT AMBIENT MUSIC */}
       {tab === 'music' && (
         <div className="space-y-8">
@@ -1840,7 +2209,7 @@ export function AdminDashboardPage() {
                   </div>
                   <div className="h-2 w-full rounded-full bg-[#DCE4DF] dark:bg-[#2B3632] overflow-hidden">
                     <div
-                      className="h-full rounded-full transition-all duration-200"
+                      className="h-full rounded-full transition-[width] duration-200"
                       style={{
                         width: `${Math.max(4, ambientUploadProgress.percent)}%`,
                         backgroundColor: 'var(--accent-sage-deep)',
@@ -2079,7 +2448,7 @@ export function AdminDashboardPage() {
                     </div>
                     <div className="h-2 w-full rounded-full bg-[#DCE4DF] dark:bg-[#2B3632] overflow-hidden">
                       <div
-                        className="h-full rounded-full transition-all duration-200"
+                        className="h-full rounded-full transition-[width] duration-200"
                         style={{
                           width: `${Math.max(4, uploadProgress.percent)}%`,
                           backgroundColor: 'var(--accent-sage-deep)',
@@ -2386,6 +2755,7 @@ export function AdminDashboardPage() {
                     updateDraftApp({
                       ...draftApp,
                       defaultFont: e.target.value as SiteAppearanceConfig['defaultFont'],
+                      fontVersion: 2,
                     })
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632] text-xs"
@@ -2769,9 +3139,16 @@ export function AdminDashboardPage() {
                     }}
                     className="relative z-10 rounded-xl border p-4 space-y-2 shadow-sm"
                   >
-                    <p className="font-serif-display text-base font-semibold">
-                      {draftBrand.siteName}
-                    </p>
+                    <div className="flex items-center gap-2.5">
+                      <BrandLogo
+                        logoMediaId={draftBrand.logoMediaId}
+                        siteName={draftBrand.siteName}
+                        sizeClass="w-7 h-7"
+                      />
+                      <p className="font-serif-display text-base font-semibold">
+                        {draftBrand.siteName}
+                      </p>
+                    </div>
                     <p className="text-xs opacity-80">{draftBrand.heroGreeting}</p>
                     <span
                       style={{ backgroundColor: draftApp.buttonColor }}
@@ -2856,7 +3233,12 @@ export function AdminDashboardPage() {
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <BrandLogo
+                    logoMediaId={draftBrand.logoMediaId}
+                    siteName={draftBrand.siteName}
+                    sizeClass="w-8 h-8"
+                  />
                   <input
                     ref={logoFileRef}
                     type="file"
@@ -2869,9 +3251,9 @@ export function AdminDashboardPage() {
                     onClick={() => logoFileRef.current?.click()}
                     className="px-3.5 py-2 rounded-xl border border-[#DCE4DF] dark:border-[#2B3632] text-xs inline-flex items-center gap-1.5"
                   >
-                    <Upload className="w-3.5 h-3.5" /> Tải Logo
+                    <Upload className="w-3.5 h-3.5" /> Tải Logo riêng
                   </button>
-                  {draftBrand.logoMediaId && (
+                  {draftBrand.logoMediaId ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2880,8 +3262,12 @@ export function AdminDashboardPage() {
                       }}
                       className="text-xs text-[#B55654] dark:text-[#E58E87] hover:underline"
                     >
-                      Gỡ logo
+                      Dùng logo mặc định
                     </button>
+                  ) : (
+                    <span className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">
+                      Đang dùng biểu tượng mặc định của web
+                    </span>
                   )}
                 </div>
 
@@ -3060,11 +3446,12 @@ export function AdminDashboardPage() {
                 <select
                   value={editPostVis}
                   onChange={(e) =>
-                    setEditPostVis(e.target.value as 'public' | 'private' | 'draft')
+                    setEditPostVis(e.target.value as PostVisibility)
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline text-sm"
                 >
                   <option value="public">Công khai</option>
+                  <option value="friends">Bạn thân</option>
                   <option value="private">Riêng tư</option>
                   <option value="draft">Bản nháp</option>
                 </select>

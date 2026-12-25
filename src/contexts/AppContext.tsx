@@ -1,8 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { arrayMove } from '@dnd-kit/sortable';
+import { Toaster, toast } from 'sonner';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { CheckCircle2, AlertCircle, Info, WifiOff, X } from 'lucide-react';
-import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { CheckCircle2, AlertCircle, Info, WifiOff } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/Dialog';
 import { auth, getFriendlyFirebaseErrorMessage, googleProvider } from '../lib/firebase';
 import { fetchChunkedAudioBlobUrl } from '../lib/firebaseMedia';
 import {
@@ -65,12 +66,6 @@ export type PageId =
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-interface ToastItem {
-  id: string;
-  message: string;
-  type: 'success' | 'error' | 'info';
-}
-
 interface ConfirmOptions {
   title: string;
   description: string;
@@ -121,6 +116,9 @@ interface AppContextValue {
   avatarModalOpen: boolean;
   openAvatarModal: () => void;
   closeAvatarModal: () => void;
+  ideaModalOpen: boolean;
+  openIdeaModal: () => void;
+  closeIdeaModal: () => void;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   updateUserState: (user: UserProfile) => void;
@@ -137,6 +135,9 @@ interface AppContextValue {
   refreshSiteConfig: (opts?: { throwOnError?: boolean }) => Promise<void>;
   sitePlaylists: SitePlaylist[];
   siteTracks: SiteMusicTrack[];
+  hasCustomTrackOrder: boolean;
+  reorderSiteTracks: (activeId: string, overId: string) => void;
+  resetSiteTrackOrder: () => void;
   refreshSiteMusic: (opts?: { throwOnError?: boolean }) => Promise<void>;
   currentTrack: SiteMusicTrack | null;
   isPlaying: boolean;
@@ -195,6 +196,7 @@ const LOCAL_THEME_KEY = 'gocrieng_guest_theme';
 const LOCAL_AMBIENT_TRACK_KEY = 'gocrieng_ambient_track_id';
 const LOCAL_AMBIENT_VOLUME_KEY = 'gocrieng_ambient_volume';
 const LOCAL_AMBIENT_TIME_KEY = 'gocrieng_ambient_time';
+const LOCAL_MUSIC_ORDER_KEY = 'gocrieng_music_queue_order_v1';
 
 export interface AudioProgressValue {
   currentTime: number;
@@ -288,6 +290,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authModalReason, setAuthModalReason] = useState<string | null>(null);
   const [authModalInitialMode, setAuthModalInitialMode] = useState<'login' | 'register'>('login');
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [readingPanelOpen, setReadingPanelOpen] = useState(false);
 
   const [guestThemeOverride, setGuestThemeOverride] = useState<'light' | 'dark' | null>(() => {
@@ -320,24 +323,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [appearance, setAppearance] = useState<SiteAppearanceConfig>(DEFAULT_APPEARANCE);
   const [branding, setBranding] = useState<SiteBrandingConfig>(DEFAULT_BRANDING);
 
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmState, setConfirmState] = useState<ConfirmOptions | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
-
-  useBodyScrollLock(Boolean(confirmState));
-
-  useEffect(() => {
-    if (!confirmState) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !confirmBusy) {
-        setConfirmState(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [confirmBusy, confirmState]);
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const unreadNotificationCount = useMemo(
@@ -389,6 +376,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [sitePlaylists, setSitePlaylists] = useState<SitePlaylist[]>([]);
   const [siteTracks, setSiteTracks] = useState<SiteMusicTrack[]>([]);
+  const [siteTrackOrder, setSiteTrackOrder] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(LOCAL_MUSIC_ORDER_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -447,11 +444,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const showToast = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
+      if (type === 'error') {
+        toast.error(message, { duration: 4200 });
+      } else if (type === 'info') {
+        toast.info(message, { duration: 3500 });
+      } else {
+        toast.success(message, { duration: 3500 });
+      }
     },
     []
   );
@@ -485,8 +484,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const defaultFontCss =
       fontList.find((f) => f.id === appearance?.defaultFont)?.css ||
       fontList[0]?.css ||
-      "'Be Vietnam Pro', system-ui, sans-serif";
+      "'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif";
     root.style.setProperty('--site-font-body', defaultFontCss);
+    root.style.setProperty(
+      '--site-font-display',
+      appearance?.defaultFont === 'lora'
+        ? "'Lora', 'Source Serif 4', Georgia, serif"
+        : "'Source Serif 4', 'Lora', Georgia, serif"
+    );
 
     if (activeTheme === 'light' && !presetIsDark) {
       root.style.setProperty('--bg-canvas', appearance.bgColor || '#F6F8F7');
@@ -527,7 +532,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const fontCss =
       fontList.find((f) => f.id === readingPrefs?.fontFamily)?.css ||
       fontList[0]?.css ||
-      "'Be Vietnam Pro', system-ui, sans-serif";
+      "'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif";
     root.style.setProperty('--reading-font', fontCss);
     root.style.setProperty('--reading-size', `${readingPrefs.fontSize}px`);
     root.style.setProperty('--reading-line-height', String(readingPrefs.lineHeight));
@@ -796,8 +801,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [applyAmbientList, applyMusicList, refreshAmbientMusic, refreshSiteConfig, refreshSiteMusic]);
 
-  // Resilient real-time listener for public community feed (re-attaches on auth changes & transient errors)
+  // Resilient real-time listener for public community feed (active only on feed/profile pages)
   useEffect(() => {
+    const needsPublicSignal =
+      currentPage === 'home' || currentPage === 'community' || currentPage === 'profile';
+    if (!needsPublicSignal) return;
+
     let active = true;
     let unsub: (() => void) | null = null;
     let retryTimer: number | null = null;
@@ -834,16 +843,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       unsub?.();
     };
-  }, [user?.id]);
+  }, [currentPage, user?.id]);
 
   const bumpCommunityVersion = useCallback(() => {
     setCommunityVersion((v) => v + 1);
     setProfileVersion((v) => v + 1);
   }, []);
 
-  // Real-time Firestore listener for the signed-in user's own diary entries
+  // Real-time Firestore listener for the signed-in user's own diary entries on personal pages
   useEffect(() => {
-    if (authLoading || !user?.id) return;
+    const needsPersonalSignal =
+      currentPage === 'home' ||
+      currentPage === 'memories' ||
+      currentPage === 'diary' ||
+      currentPage === 'profile' ||
+      currentPage === 'sanctuary3d';
+    if (authLoading || !user?.id || !needsPersonalSignal) return;
 
     const unsub = subscribeMyDiarySignal(
       user.id,
@@ -858,7 +873,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsub();
     };
-  }, [authLoading, user?.id]);
+  }, [authLoading, currentPage, user?.id]);
 
   // Attach heavy admin collection listeners only while viewing the Admin page
   useEffect(() => {
@@ -940,17 +955,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             playGentleNotificationChime();
           }
           const actionText =
-            newest.type === 'comment_like'
-              ? 'đã thích bình luận của bạn'
-              : newest.type === 'post_bookmark'
-                ? 'đã lưu bài viết của bạn'
-                : newest.type === 'comment'
-                  ? 'đã bình luận bài viết của bạn'
-                  : newest.type === 'reply'
-                    ? 'đã trả lời bình luận của bạn'
-                    : newest.type === 'follow'
-                      ? 'đã bắt đầu theo dõi bạn'
-                      : 'đã thích bài viết của bạn';
+            newest.type === 'post_reaction'
+              ? 'đã thả biểu cảm vào bài viết của bạn'
+              : newest.type === 'comment_like'
+                ? 'đã thích bình luận của bạn'
+                : newest.type === 'post_bookmark'
+                  ? 'đã lưu bài viết của bạn'
+                  : newest.type === 'comment'
+                    ? 'đã bình luận bài viết của bạn'
+                    : newest.type === 'reply'
+                      ? 'đã trả lời bình luận của bạn'
+                      : newest.type === 'follow'
+                        ? 'đã bắt đầu theo dõi bạn'
+                        : newest.type === 'system'
+                          ? 'đã phản hồi ý tưởng của bạn'
+                          : 'đã thích bài viết của bạn';
           showToast(`${newest.actor.displayName} ${actionText}`, 'info');
         }
       },
@@ -1040,9 +1059,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const uid = user.id;
 
     const syncPresenceNow = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-      const netOnline = typeof navigator === 'undefined' || navigator.onLine;
-      void setUserPresence(uid, visible && netOnline);
+      void setUserPresence(uid, visible);
     };
 
     syncPresenceNow();
@@ -1052,32 +1071,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (typeof document === 'undefined' || document.visibilityState === 'visible') &&
         (typeof navigator === 'undefined' || navigator.onLine)
       ) {
-        void setUserPresence(uid, true);
+        void setUserPresence(uid, true, { force: true });
       }
     }, PRESENCE_HEARTBEAT_MS);
 
     const handleVisibility = () => syncPresenceNow();
     const handleOnlineEvt = () => syncPresenceNow();
-    const handleOfflineEvt = () => {
-      void setUserPresence(uid, false);
-    };
     const handlePageHide = () => {
-      void setUserPresence(uid, false);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void setUserPresence(uid, false, { force: true });
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnlineEvt);
-    window.addEventListener('offline', handleOfflineEvt);
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
 
     return () => {
       window.clearInterval(heartbeatTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnlineEvt);
-      window.removeEventListener('offline', handleOfflineEvt);
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
     };
   }, [authLoading, user?.id]);
 
@@ -1185,6 +1198,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closeAvatarModal = useCallback(() => {
     setAvatarModalOpen(false);
+  }, []);
+
+  const openIdeaModal = useCallback(() => {
+    setReadingPanelOpen(false);
+    setIdeaModalOpen(true);
+  }, []);
+
+  const closeIdeaModal = useCallback(() => {
+    setIdeaModalOpen(false);
   }, []);
 
   const loginWithGoogle = useCallback(async () => {
@@ -1385,11 +1407,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [showToast, user]
   );
 
+  const orderedSiteTracks = useMemo(() => {
+    const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+    if (siteTrackOrder.length === 0) return safeTracks;
+    const rank = new Map<string, number>();
+    siteTrackOrder.forEach((id, idx) => rank.set(id, idx));
+    return [...safeTracks].sort((a, b) => {
+      const ra = rank.get(a.id);
+      const rb = rank.get(b.id);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+  }, [siteTracks, siteTrackOrder]);
+
+  const hasCustomTrackOrder = useMemo(
+    () => siteTrackOrder.length > 0 && orderedSiteTracks.some((t, idx) => siteTracks[idx]?.id !== t.id),
+    [orderedSiteTracks, siteTrackOrder.length, siteTracks]
+  );
+
+  const reorderSiteTracks = useCallback(
+    (activeId: string, overId: string) => {
+      if (!activeId || !overId || activeId === overId) return;
+      const ids = orderedSiteTracks.map((t) => t.id);
+      const oldIndex = ids.indexOf(activeId);
+      const newIndex = ids.indexOf(overId);
+      if (oldIndex === -1 || newIndex === -1) return;
+      const nextIds = arrayMove(ids, oldIndex, newIndex);
+      setSiteTrackOrder(nextIds);
+      try {
+        localStorage.setItem(LOCAL_MUSIC_ORDER_KEY, JSON.stringify(nextIds));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [orderedSiteTracks]
+  );
+
+  const resetSiteTrackOrder = useCallback(() => {
+    setSiteTrackOrder([]);
+    try {
+      localStorage.removeItem(LOCAL_MUSIC_ORDER_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const loadAndPlaySiteTrack = useCallback(
     async (trackId: string, shouldPlay: boolean) => {
       const audio = audioRef.current;
       if (!audio) return;
-      const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+      const safeTracks = orderedSiteTracks;
       const track = safeTracks.find((t) => t.id === trackId);
       if (!track) return;
 
@@ -1427,7 +1496,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [showToast, siteTracks, volume]
+    [orderedSiteTracks, showToast, volume]
   );
 
   const playTrack = useCallback(
@@ -1440,7 +1509,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
-    const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+    const safeTracks = orderedSiteTracks;
     if (!audio || safeTracks.length === 0) return;
     if (!currentTrackId) {
       playTrack(safeTracks[0].id);
@@ -1453,10 +1522,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } else {
       void loadAndPlaySiteTrack(currentTrackId, true);
     }
-  }, [currentTrackId, isPlaying, loadAndPlaySiteTrack, playTrack, siteTracks]);
+  }, [currentTrackId, isPlaying, loadAndPlaySiteTrack, orderedSiteTracks, playTrack]);
 
   const nextTrack = useCallback(() => {
-    const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+    const safeTracks = orderedSiteTracks;
     if (safeTracks.length === 0) return;
     if (isShuffle && safeTracks.length > 1) {
       const candidates = safeTracks.filter((t) => t.id !== currentTrackId);
@@ -1467,10 +1536,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const idx = safeTracks.findIndex((t) => t.id === currentTrackId);
     const nextIdx = idx === -1 ? 0 : (idx + 1) % safeTracks.length;
     playTrack(safeTracks[nextIdx].id);
-  }, [currentTrackId, isShuffle, playTrack, siteTracks]);
+  }, [currentTrackId, isShuffle, orderedSiteTracks, playTrack]);
 
   const prevTrack = useCallback(() => {
-    const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+    const safeTracks = orderedSiteTracks;
     if (safeTracks.length === 0) return;
     if (audioRef.current && audioRef.current.currentTime > 3) {
       audioRef.current.currentTime = 0;
@@ -1480,7 +1549,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const idx = safeTracks.findIndex((t) => t.id === currentTrackId);
     const prevIdx = idx <= 0 ? safeTracks.length - 1 : idx - 1;
     playTrack(safeTracks[prevIdx].id);
-  }, [currentTrackId, playTrack, siteTracks]);
+  }, [currentTrackId, orderedSiteTracks, playTrack]);
 
   const seekTo = useCallback((time: number) => {
     if (!audioRef.current) return;
@@ -1504,7 +1573,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       nextTrack();
       return;
     }
-    const safeTracks = Array.isArray(siteTracks) ? siteTracks : [];
+    const safeTracks = orderedSiteTracks;
     const idx = safeTracks.findIndex((t) => t.id === currentTrackId);
     if (idx !== -1 && idx < safeTracks.length - 1) {
       playTrack(safeTracks[idx + 1].id);
@@ -1512,7 +1581,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
       setCurrentTime(0);
     }
-  }, [currentTrackId, isShuffle, nextTrack, playTrack, repeatMode, siteTracks]);
+  }, [currentTrackId, isShuffle, nextTrack, orderedSiteTracks, playTrack, repeatMode]);
 
   const saveAmbientTime = useCallback((timeSec: number) => {
     lastSavedAmbientTimeRef.current = timeSec;
@@ -1694,8 +1763,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const currentTrack = useMemo(
-    () => (Array.isArray(siteTracks) ? siteTracks : []).find((t) => t.id === currentTrackId) ?? null,
-    [currentTrackId, siteTracks]
+    () => orderedSiteTracks.find((t) => t.id === currentTrackId) ?? null,
+    [currentTrackId, orderedSiteTracks]
   );
 
   const currentAmbientTrack = useMemo(
@@ -1728,6 +1797,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       avatarModalOpen,
       openAvatarModal,
       closeAvatarModal,
+      ideaModalOpen,
+      openIdeaModal,
+      closeIdeaModal,
       loginWithGoogle,
       logout,
       updateUserState,
@@ -1743,7 +1815,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       branding,
       refreshSiteConfig,
       sitePlaylists,
-      siteTracks,
+      siteTracks: orderedSiteTracks,
+      hasCustomTrackOrder,
+      reorderSiteTracks,
+      resetSiteTrackOrder,
       refreshSiteMusic,
       currentTrack,
       isPlaying,
@@ -1815,6 +1890,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       clearPendingPostTarget,
       closeAuthModal,
       closeAvatarModal,
+      closeIdeaModal,
       closeMessages,
       communityVersion,
       conversations,
@@ -1826,6 +1902,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       diaryPrefill,
       editEntryId,
       hasAdmin,
+      ideaModalOpen,
       isOnline,
       isPlaying,
       isShuffle,
@@ -1842,6 +1919,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openAuthModal,
       openAvatarModal,
       openCommunityPost,
+      openIdeaModal,
       openMessages,
       pendingPostTarget,
       playAmbientTrack,
@@ -1864,7 +1942,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setVolume,
       showToast,
       sitePlaylists,
-      siteTracks,
+      orderedSiteTracks,
+      hasCustomTrackOrder,
+      reorderSiteTracks,
+      resetSiteTrackOrder,
       siteVersion,
       stopAmbientAndReset,
       toggleAmbientPlay,
@@ -1937,102 +2018,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }}
       />
 
-      <div
-        className="fixed top-[60px] md:top-[76px] right-4 sm:right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] sm:w-[calc(100%-2.5rem)] pointer-events-none"
-        aria-live="polite"
+      <Toaster
+        theme={activeTheme}
+        position="top-right"
+        visibleToasts={3}
+        gap={8}
+        offset={{ top: 72, right: 16 }}
+        mobileOffset={{ top: 58, right: 12, left: 12 }}
+        closeButton
+        icons={{
+          success: <CheckCircle2 className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />,
+          error: <AlertCircle className="w-4 h-4 text-[#B55654] dark:text-[#E58E87]" />,
+          info: <Info className="w-4 h-4 text-[#4879BF] dark:text-[#78A7EB]" />,
+        }}
+        toastOptions={{
+          classNames: {
+            toast:
+              '!font-sans !rounded-xl !bg-white dark:!bg-[#19201E] !border !border-[#DCE4DF] dark:!border-[#2B3632] !text-[#18221E] dark:!text-[#EEF3F0] !shadow-md !shadow-black/5 dark:!shadow-black/30 !px-4 !py-3 !text-sm',
+            title: '!font-medium !leading-snug',
+            description: '!text-xs !text-[#52605A] dark:!text-[#9EB0A8]',
+            closeButton:
+              '!bg-white dark:!bg-[#19201E] !border-[#DCE4DF] dark:!border-[#2B3632] !text-[#52605A] dark:!text-[#9EB0A8] hover:!text-[#18221E] dark:hover:!text-[#EEF3F0]',
+          },
+        }}
+      />
+
+      <Dialog
+        open={Boolean(confirmState)}
+        onOpenChange={(open) => {
+          if (!open && !confirmBusy) {
+            setConfirmState(null);
+          }
+        }}
       >
-        <AnimatePresence>
-          {toasts.map((t) => (
-            <motion.div
-              key={t.id}
-              initial={{ opacity: 0, y: -10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.98 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-md shadow-black/5 text-sm text-[#18221E] dark:text-[#EEF3F0]"
-            >
-              {t.type === 'success' && <CheckCircle2 className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />}
-              {t.type === 'error' && <AlertCircle className="w-4 h-4 text-[#B55654] dark:text-[#E58E87] shrink-0" />}
-              {t.type === 'info' && <Info className="w-4 h-4 text-[#4879BF] dark:text-[#78A7EB] shrink-0" />}
-              <span className="flex-1 leading-snug">{t.message}</span>
+        {confirmState && (
+          <DialogContent preventDismiss={confirmBusy}>
+            <DialogTitle>{confirmState.title}</DialogTitle>
+            <DialogDescription>{confirmState.description}</DialogDescription>
+            <div className="mt-6 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
-                className="text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-white p-1 rounded-lg transition-colors"
-                aria-label="Đóng thông báo"
+                disabled={confirmBusy}
+                onClick={() => setConfirmState(null)}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors active:scale-[0.97] whitespace-nowrap"
               >
-                <X className="w-3.5 h-3.5" />
+                Hủy bỏ
               </button>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-
-      <AnimatePresence>
-        {confirmState && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
-            onClick={() => !confirmBusy && setConfirmState(null)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98, y: 12 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              role="dialog"
-              aria-modal="true"
-              className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6 shadow-xl overscroll-contain"
-            >
-              <h3 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                {confirmState.title}
-              </h3>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#52605A] dark:text-[#9EB0A8]">
-                {confirmState.description}
-              </p>
-              <div className="mt-6 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  disabled={confirmBusy}
-                  onClick={() => setConfirmState(null)}
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors whitespace-nowrap"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="button"
-                  disabled={confirmBusy}
-                  onClick={async () => {
-                    setConfirmBusy(true);
-                    try {
-                      await confirmState.onConfirm();
-                      setConfirmState(null);
-                    } catch (err) {
-                      showToast(
-                        getFriendlyFirebaseErrorMessage(err, 'Không thể hoàn tất thao tác.'),
-                        'error'
-                      );
-                    } finally {
-                      setConfirmBusy(false);
-                    }
-                  }}
-                  className={`px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-white transition-colors whitespace-nowrap active:scale-[0.98] ${
-                    confirmState.dangerous
-                      ? 'bg-[#B55654] hover:bg-[#A54B49]'
-                      : 'site-btn-primary'
-                  } disabled:opacity-60`}
-                >
-                  {confirmBusy ? 'Đang xử lý...' : confirmState.confirmLabel || 'Xác nhận'}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={async () => {
+                  setConfirmBusy(true);
+                  try {
+                    await confirmState.onConfirm();
+                    setConfirmState(null);
+                  } catch (err) {
+                    showToast(
+                      getFriendlyFirebaseErrorMessage(err, 'Không thể hoàn tất thao tác.'),
+                      'error'
+                    );
+                  } finally {
+                    setConfirmBusy(false);
+                  }
+                }}
+                className={`px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-white transition-colors whitespace-nowrap active:scale-[0.97] ${
+                  confirmState.dangerous
+                    ? 'bg-[#B55654] hover:bg-[#A54B49]'
+                    : 'site-btn-primary'
+                } disabled:opacity-60`}
+              >
+                {confirmBusy ? 'Đang xử lý...' : confirmState.confirmLabel || 'Xác nhận'}
+              </button>
+            </div>
+          </DialogContent>
         )}
-      </AnimatePresence>
+      </Dialog>
       </AudioProgressContext.Provider>
     </AppContext.Provider>
   );

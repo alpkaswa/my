@@ -1,9 +1,7 @@
-import { useEffect } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import { X, Minus, Plus, Sun, Moon, Eye, RotateCcw } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { DEFAULT_READING_PREFS, FONT_OPTIONS } from '../shared/moods';
+import { Dialog, DialogClose, DialogDescription, DialogTitle, SheetContent } from './ui/Dialog';
 
 export function ReadingSettingsPanel() {
   const {
@@ -15,61 +13,26 @@ export function ReadingSettingsPanel() {
     toggleGuestOrUserTheme,
   } = useApp();
 
-  useBodyScrollLock(readingPanelOpen);
-
-  useEffect(() => {
-    if (!readingPanelOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setReadingPanelOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [readingPanelOpen, setReadingPanelOpen]);
-
   return (
-    <AnimatePresence>
-      {readingPanelOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-xs"
-          onClick={() => setReadingPanelOpen(false)}
-        >
-          <motion.aside
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Cài đặt chữ và đọc"
-            className="w-full max-w-[340px] sm:max-w-sm bg-white dark:bg-[#19201E] border-l border-[#DCE4DF] dark:border-[#2B3632] h-full overflow-y-auto overscroll-contain p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:p-6 space-y-6 shadow-xl shadow-black/15"
-          >
-            <div className="flex items-center justify-between pb-4 border-b border-[#DCE4DF] dark:border-[#2B3632]">
-              <div>
-                <h2 className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                  Cài đặt chữ & đọc
-                </h2>
-                <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] mt-0.5">
-                  Tùy chỉnh cỡ chữ và cách hiển thị bài viết
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReadingPanelOpen(false)}
-                className="p-2 rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]"
-                aria-label="Đóng cài đặt chữ"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+    <Dialog open={readingPanelOpen} onOpenChange={setReadingPanelOpen}>
+      <SheetContent className="space-y-6">
+        <div className="flex items-center justify-between pb-4 border-b border-[#DCE4DF] dark:border-[#2B3632]">
+          <div>
+            <DialogTitle className="text-xl">Cài đặt chữ & đọc</DialogTitle>
+            <DialogDescription className="mt-0.5 text-xs">
+              Tùy chỉnh cỡ chữ và cách hiển thị bài viết
+            </DialogDescription>
+          </div>
+          <DialogClose asChild>
+            <button
+              type="button"
+              className="p-2 rounded-xl text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+              aria-label="Đóng cài đặt chữ"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </DialogClose>
+        </div>
 
             {/* Live Preview Sample */}
             <div className="p-4 rounded-2xl bg-[#F6F8F7] dark:bg-[#111615] border border-[#DCE4DF] dark:border-[#2B3632]">
@@ -122,7 +85,9 @@ export function ReadingSettingsPanel() {
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => updateReadingPrefs({ ...readingPrefs, fontFamily: f.id })}
+                    onClick={() =>
+                      updateReadingPrefs({ ...readingPrefs, fontFamily: f.id, fontVersion: 2 })
+                    }
                     style={{ fontFamily: f.css }}
                     className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-sm transition-colors ${
                       readingPrefs.fontFamily === f.id
@@ -261,9 +226,7 @@ export function ReadingSettingsPanel() {
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Khôi phục mặc định</span>
             </button>
-          </motion.aside>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </SheetContent>
+    </Dialog>
   );
 }

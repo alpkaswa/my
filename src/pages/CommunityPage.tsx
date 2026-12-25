@@ -28,6 +28,7 @@ import {
   fetchCommunityFeed,
   fetchCommunityPostDetail,
   fetchPublicProfilesDirectory,
+  setPostReaction,
   submitContentReport,
   toggleCommentLike,
   togglePostBookmark,
@@ -41,13 +42,15 @@ import {
   type CommunityPost,
   type PostComment,
   type PublicMemberSummary,
+  type ReactionId,
 } from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from '../components/AuthMedia';
 import { CommentsThreadSection } from '../components/CommentsThreadSection';
 import { getReadingWidthClass } from '../components/PageBackgroundLayer';
 import { RefreshButton } from '../components/RefreshButton';
+import { NotesAndMomentsStrip, PostReactionsBar } from '../components/SocialYouthFeatures';
 
-type FeedTab = 'latest' | 'featured' | 'most_liked' | 'saved';
+type FeedTab = 'latest' | 'featured' | 'most_liked' | 'friends' | 'saved';
 
 export function CommunityPage() {
   const {
@@ -73,7 +76,7 @@ export function CommunityPage() {
   const [tab, setTab] = useState<FeedTab>('latest');
 
   useEffect(() => {
-    if (!user && tab === 'saved') {
+    if (!user && (tab === 'saved' || tab === 'friends')) {
       setTab('latest');
       setPage(1);
     }
@@ -114,6 +117,7 @@ export function CommunityPage() {
 
   const feedReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
+  const lastVersionRef = useRef({ communityVersion, profileVersion });
 
   const hasCustomBg = !appearance.useSharedBg
     ? appearance.communityBgType !== 'default'
@@ -152,13 +156,14 @@ export function CommunityPage() {
           showToast(msg, 'error');
         }
       } finally {
-        if (!silent && reqSeq === feedReqSeqRef.current) setLoading(false);
+        if (reqSeq === feedReqSeqRef.current) setLoading(false);
       }
     },
     [fromDate, moodFilter, page, query, showToast, tab, tagFilter, toDate, user?.id]
   );
 
   useEffect(() => {
+    lastVersionRef.current = { communityVersion, profileVersion };
     const timer = setTimeout(() => {
       fetchFeed(false);
     }, 180);
@@ -196,7 +201,14 @@ export function CommunityPage() {
   }, []);
 
   useEffect(() => {
-    if (communityVersion === 0 && profileVersion === 0) return;
+    const prev = lastVersionRef.current;
+    if (
+      prev.communityVersion === communityVersion &&
+      prev.profileVersion === profileVersion
+    ) {
+      return;
+    }
+    lastVersionRef.current = { communityVersion, profileVersion };
     fetchFeed(true);
     const openId = activePostIdRef.current;
     if (openId) {
@@ -307,9 +319,7 @@ export function CommunityPage() {
     setComments([]);
 
     const matchedInFeed = posts.find((p) => p.id === postId);
-    if (matchedInFeed) {
-      setActivePost(matchedInFeed);
-    }
+    setActivePost(matchedInFeed ?? null);
 
     fetchCommunityPostDetail(postId, user?.id ?? null, user?.role === 'admin')
       .then((res) => {
@@ -344,6 +354,9 @@ export function CommunityPage() {
             activePostIdRef.current = null;
           }
         } else {
+          if (!matchedInFeed) {
+            activePostIdRef.current = null;
+          }
           const friendly = getFriendlyFirebaseErrorMessage(err, 'Không thể tải bài viết và bình luận.');
           setCommentsError(friendly);
           showToast(friendly, 'error');
@@ -463,6 +476,51 @@ export function CommunityPage() {
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể thả tim bài viết.', 'error');
+    }
+  };
+
+  const handleReactPost = async (post: CommunityPost, emoji: ReactionId) => {
+    if (!user) {
+      openAuthModal('Đăng nhập để thả biểu cảm vào bài viết.');
+      return;
+    }
+    try {
+      const res = await setPostReaction(post.id, user, emoji);
+      const applyReaction = (p: CommunityPost): CommunityPost => {
+        const prevSummary = p.reactions ?? {
+          counts: { hug: 0, sparkle: 0, relate: 0, clap: 0, smile: 0 },
+          total: 0,
+          myReaction: null,
+        };
+        const nextCounts = { ...prevSummary.counts };
+        let nextTotal = prevSummary.total;
+        if (prevSummary.myReaction) {
+          nextCounts[prevSummary.myReaction] = Math.max(
+            0,
+            (nextCounts[prevSummary.myReaction] || 0) - 1
+          );
+          nextTotal = Math.max(0, nextTotal - 1);
+        }
+        if (res.myReaction) {
+          nextCounts[res.myReaction] = (nextCounts[res.myReaction] || 0) + 1;
+          nextTotal += 1;
+        }
+        return {
+          ...p,
+          reactions: {
+            counts: nextCounts,
+            total: nextTotal,
+            myReaction: res.myReaction,
+          },
+        };
+      };
+
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? applyReaction(p) : p)));
+      if (activePost?.id === post.id) {
+        setActivePost((prev) => (prev ? applyReaction(prev) : null));
+      }
+    } catch (err) {
+      showToast(getFriendlyFirebaseErrorMessage(err, 'Không thể thả biểu cảm.'), 'error');
     }
   };
 
@@ -610,6 +668,10 @@ export function CommunityPage() {
       openAuthModal('Đăng nhập để xem lại những bài viết bạn đã lưu.');
       return;
     }
+    if (nextTab === 'friends' && !user) {
+      openAuthModal('Đăng nhập để xem các bài viết dành riêng cho Bạn thân.');
+      return;
+    }
     setTab(nextTab);
     setPage(1);
   };
@@ -664,6 +726,9 @@ export function CommunityPage() {
         </div>
       </div>
 
+      {/* 24h Avatar Notes & Photo Moments Strip */}
+      <NotesAndMomentsStrip hasCustomBg={hasCustomBg} refreshSignal={communityVersion} />
+
       {/* Tabs + Search + Collapsible Filter Strip */}
       <section
         className={
@@ -679,6 +744,7 @@ export function CommunityPage() {
               { id: 'latest' as FeedTab, label: 'Mới nhất' },
               { id: 'featured' as FeedTab, label: 'Nổi bật' },
               { id: 'most_liked' as FeedTab, label: 'Được yêu thích' },
+              { id: 'friends' as FeedTab, label: 'Bạn thân' },
               { id: 'saved' as FeedTab, label: 'Đã lưu' },
             ].map((item) => {
               const active = tab === item.id;
@@ -882,12 +948,16 @@ export function CommunityPage() {
               <p className="font-serif-display text-xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
                 {tab === 'saved'
                   ? 'Bạn chưa lưu bài viết yêu thích nào'
-                  : 'Chưa tìm thấy bài viết phù hợp'}
+                  : tab === 'friends'
+                    ? 'Chưa có bài viết Bạn thân nào'
+                    : 'Chưa tìm thấy bài viết phù hợp'}
               </p>
               <p className="mt-2 text-sm text-[#52605A] dark:text-[#9EB0A8]">
                 {tab === 'saved'
                   ? 'Nhấn nút Lưu ở các bài viết để xem lại sau.'
-                  : 'Thử đổi từ khóa tìm kiếm hoặc viết bài chia sẻ đầu tiên.'}
+                  : tab === 'friends'
+                    ? 'Những bài viết được đặt chế độ “Bạn thân” bởi bạn hoặc những người thêm bạn vào danh sách thân thiết sẽ xuất hiện tại đây.'
+                    : 'Thử đổi từ khóa tìm kiếm hoặc viết bài chia sẻ đầu tiên.'}
               </p>
               {(query || moodFilter || tagFilter || fromDate || toDate) && (
                 <button
@@ -941,6 +1011,15 @@ export function CommunityPage() {
                           </p>
                           <p className="text-xs text-[#52605A] dark:text-[#9EB0A8] flex flex-wrap items-center gap-x-2">
                             <span>{formatVietnameseDateFull(post.entryDate)}</span>
+                            {post.visibility === 'friends' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 text-[#4C7E6D] dark:text-[#62B89A] font-medium">
+                                  <Users className="w-3 h-3" />
+                                  <span>Bạn thân</span>
+                                </span>
+                              </>
+                            )}
                             {moodText && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -1051,9 +1130,12 @@ export function CommunityPage() {
                       </div>
                     )}
 
-                    {/* Action Footer */}
-                    <div className="mt-5 pt-3.5 border-t site-hairline flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-1.5">
+                    {/* Multi-Emoji Reactions & Action Footer */}
+                    <div className="mt-5 pt-3.5 border-t site-hairline space-y-3">
+                      <PostReactionsBar post={post} compact onReact={handleReactPost} />
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleToggleLike(post)}
@@ -1116,6 +1198,7 @@ export function CommunityPage() {
                       >
                         Xem bài & bình luận
                       </button>
+                      </div>
                     </div>
                   </motion.article>
                 );
@@ -1353,6 +1436,7 @@ export function CommunityPage() {
                     </p>
                     <p className="text-xs text-[#52605A] dark:text-[#9EB0A8]">
                       {formatVietnameseDateFull(activePost.entryDate)}
+                      {activePost.visibility === 'friends' && ' · Bạn thân'}
                       {activePost.moods.length > 0 &&
                         ` · ${activePost.moods
                           .map((m) => (MOOD_MAP[m] ? `${MOOD_MAP[m].emoji} ${MOOD_MAP[m].label}` : m))
@@ -1418,6 +1502,11 @@ export function CommunityPage() {
                   ))}
                 </div>
               )}
+
+              {/* Multi-Emoji Reactions inside modal */}
+              <div className="pt-2">
+                <PostReactionsBar post={activePost} onReact={handleReactPost} />
+              </div>
 
               {/* Interaction Bar inside modal */}
               <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-y site-hairline">
@@ -1512,6 +1601,7 @@ export function CommunityPage() {
 
               {/* Comments Section (Threaded & Editable) */}
               <CommentsThreadSection
+                key={activePost.id}
                 comments={comments}
                 commentsCount={activePost.commentsCount}
                 postOwnerId={activePost.userId}

@@ -118,14 +118,14 @@ export async function exportQuoteCardPng(payload: QuoteCardPayload): Promise<voi
   const metaParts = [formatVietnameseDateFull(payload.entryDate), moodText].filter(Boolean);
 
   ctx.fillStyle = textSecondary;
-  ctx.font = "500 24px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.font = "500 24px 'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillText(metaParts.join('  ·  '), innerX, y);
   y += 66;
 
   // Title
   const cleanTitle = (payload.title || 'Trang nhật ký').trim();
   ctx.fillStyle = textPrimary;
-  ctx.font = "600 48px 'Playfair Display', Georgia, serif";
+  ctx.font = "600 48px 'Source Serif 4', 'Lora', Georgia, serif";
   const titleLines = wrapLines(ctx, cleanTitle, innerW, 3);
   for (const line of titleLines) {
     ctx.fillText(line, innerX, y);
@@ -136,7 +136,7 @@ export async function exportQuoteCardPng(payload: QuoteCardPayload): Promise<voi
   // Content excerpt
   const cleanBody = (payload.content || '').trim();
   ctx.fillStyle = isDark ? '#D5DFDA' : '#2C3833';
-  ctx.font = "400 31px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.font = "400 31px 'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif";
   const maxBodyLines = Math.max(4, Math.min(9, Math.floor((cardY + cardH - 220 - y) / 50)));
   const bodyLines = wrapLines(ctx, cleanBody, innerW, maxBodyLines);
   for (const line of bodyLines) {
@@ -156,14 +156,34 @@ export async function exportQuoteCardPng(payload: QuoteCardPayload): Promise<voi
   // Author & Site signature
   const footerTextY = footerLineY + 56;
   ctx.fillStyle = textPrimary;
-  ctx.font = "600 26px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.font = "600 26px 'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillText(payload.authorName || 'Góc Riêng', innerX, footerTextY);
 
   const brandLabel = payload.siteName || 'Góc Riêng · My Private Space';
   ctx.fillStyle = accentCol;
-  ctx.font = "italic 600 26px 'Playfair Display', Georgia, serif";
+  ctx.font = "italic 600 26px 'Source Serif 4', 'Lora', Georgia, serif";
   const brandW = ctx.measureText(brandLabel).width;
-  ctx.fillText(brandLabel, innerX + innerW - brandW, footerTextY);
+  const brandX = innerX + innerW - brandW;
+  ctx.fillText(brandLabel, brandX, footerTextY);
+
+  // Miniature minimalist emblem left of brand label
+  const markSize = 26;
+  const markX = brandX - markSize - 12;
+  const markY = footerTextY - 21;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(markX, markY, markSize, markSize, 7);
+  ctx.fillStyle = accentCol;
+  ctx.fill();
+  // Inner miniature folded page
+  ctx.beginPath();
+  ctx.roundRect(markX + 6, markY + 5, 14, 16, 2.5);
+  ctx.fillStyle = bgCard;
+  ctx.fill();
+  // Amber bookmark notch
+  ctx.fillStyle = '#D9822B';
+  ctx.fillRect(markX + 9, markY + 5, 3, 6);
+  ctx.restore();
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob((b) => resolve(b), 'image/png')

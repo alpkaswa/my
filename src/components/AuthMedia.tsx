@@ -118,7 +118,7 @@ export function UserAvatar({
         />
       ) : (
         <StaticEditorialImage
-          src="/src/assets/images/default_avatar_calm_1796570446601.jpg"
+          src="/src/assets/images/default_avatar_calm_1796570446601.webp"
           alt={name}
           className="w-full h-full object-cover"
         />
@@ -181,7 +181,7 @@ export function StaticEditorialImage({
       decoding="async"
       onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={`${className} transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+      className={className}
     />
   );
 }

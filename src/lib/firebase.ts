@@ -1,5 +1,14 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  initializeAuth,
+  inMemoryPersistence,
+  type Auth,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -18,7 +27,7 @@ function createFirestoreClient(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -27,8 +36,23 @@ function createFirestoreClient(): Firestore {
   }
 }
 
+function createAuthClient(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
 export const db = createFirestoreClient();
-export const auth = getAuth(app);
+export const auth = createAuthClient();
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
@@ -113,8 +137,14 @@ export function getFriendlyFirebaseErrorMessage(err: unknown, fallback: string):
   if (lower.includes('auth/popup-closed-by-user')) {
     return 'Cửa sổ đăng nhập Google đã được đóng trước khi hoàn tất.';
   }
+  if (lower.includes('auth/cancelled-popup-request')) {
+    return 'Đã hủy yêu cầu đăng nhập cũ. Vui lòng nhấn lại "Tiếp tục với Google".';
+  }
   if (lower.includes('auth/popup-blocked')) {
     return 'Trình duyệt đang chặn cửa sổ đăng nhập Google. Hãy cho phép popup và thử lại.';
+  }
+  if (lower.includes('auth/unauthorized-domain')) {
+    return 'Tên miền hiện tại chưa được cấp phép trong Firebase Auth (Authorized domains).';
   }
   if (lower.includes('auth/network-request-failed')) {
     return 'Không thể kết nối đến máy chủ xác thực Google. Vui lòng kiểm tra mạng.';

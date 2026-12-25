@@ -42,6 +42,7 @@ import { exportQuoteCardPng } from '../lib/quoteCardExport';
 import {
   deleteDiaryEntry,
   exportMyAccountData,
+  extractOnThisDayEntries,
   fetchMyDiaryEntries,
   fetchMyDiaryEntry,
   fetchOnThisDayEntries,
@@ -77,6 +78,7 @@ export function MemoriesPage() {
   const [showShortNotes, setShowShortNotes] = useState(false);
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<'timeline' | 'calendar'>('timeline');
+  const [visibleLimit, setVisibleLimit] = useState(20);
   const [calendarMonth, setCalendarMonth] = useState<string>(() => getTodayIsoDate().slice(0, 7));
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => getTodayIsoDate());
 
@@ -97,6 +99,7 @@ export function MemoriesPage() {
 
   const reqSeqRef = useRef(0);
   const readingEntryIdRef = useRef<string | null>(null);
+  const lastCommunityVersionRef = useRef(communityVersion);
 
   useEffect(() => {
     setKnownTags([]);
@@ -140,7 +143,16 @@ export function MemoriesPage() {
         setLoadError(null);
       }
       try {
-        const [allFiltered, otdEntries] = await Promise.all([
+        const noFiltersActive =
+          !query.trim() &&
+          !moodFilter &&
+          !tagFilter &&
+          !visibilityFilter &&
+          !favoriteOnly &&
+          !fromDate &&
+          !toDate;
+
+        const [allFiltered, explicitOtd] = await Promise.all([
           fetchMyDiaryEntries(user.id, {
             q: query,
             mood: moodFilter,
@@ -148,8 +160,10 @@ export function MemoriesPage() {
             visibility: visibilityFilter,
             favorite: favoriteOnly,
           }),
-          fetchOnThisDayEntries(user.id),
+          noFiltersActive ? Promise.resolve(null) : fetchOnThisDayEntries(user.id),
         ]);
+
+        const otdEntries = explicitOtd ?? extractOnThisDayEntries(allFiltered);
 
         const finalList = allFiltered.filter((e) => {
           if (fromDate && e.entryDate < fromDate) return false;
@@ -159,14 +173,6 @@ export function MemoriesPage() {
 
         if (reqSeq !== reqSeqRef.current) return;
         const discoveredTags = allFiltered.flatMap((e) => e.tags);
-        const noFiltersActive =
-          !query.trim() &&
-          !moodFilter &&
-          !tagFilter &&
-          !visibilityFilter &&
-          !favoriteOnly &&
-          !fromDate &&
-          !toDate;
         setKnownTags((prev) =>
           noFiltersActive
             ? Array.from(new Set(discoveredTags)).sort((a, b) => a.localeCompare(b, 'vi'))
@@ -206,13 +212,14 @@ export function MemoriesPage() {
           showToast(msg, 'error');
         }
       } finally {
-        if (!silent && reqSeq === reqSeqRef.current) setLoading(false);
+        if (reqSeq === reqSeqRef.current) setLoading(false);
       }
     },
     [favoriteOnly, fromDate, moodFilter, query, showToast, tagFilter, toDate, user, visibilityFilter]
   );
 
   useEffect(() => {
+    lastCommunityVersionRef.current = communityVersion;
     const timer = setTimeout(() => {
       void fetchMemories(false);
     }, 200);
@@ -220,7 +227,8 @@ export function MemoriesPage() {
   }, [fetchMemories]);
 
   useEffect(() => {
-    if (communityVersion === 0) return;
+    if (lastCommunityVersionRef.current === communityVersion) return;
+    lastCommunityVersionRef.current = communityVersion;
     void fetchMemories(true);
   }, [communityVersion, fetchMemories]);
 
@@ -264,6 +272,12 @@ export function MemoriesPage() {
       ? entries
       : entries.filter((e) => !isLikelyTestNoiseEntry(e));
   const hiddenShortCount = entries.length - visibleEntries.length;
+  const paginatedTimelineEntries = visibleEntries.slice(0, visibleLimit);
+  const remainingTimelineCount = Math.max(0, visibleEntries.length - paginatedTimelineEntries.length);
+
+  useEffect(() => {
+    setVisibleLimit(20);
+  }, [favoriteOnly, fromDate, moodFilter, query, tagFilter, toDate, visibilityFilter]);
 
   const allTags = Array.from(
     new Set([
@@ -674,7 +688,7 @@ export function MemoriesPage() {
                   setDeletedReadingNotice(null);
                   setReadingEntry(item);
                 }}
-                className="text-left p-4 rounded-xl site-paper-sheet site-card-hover border hover:border-[#4C7E6D]/50 transition-all"
+                className="text-left p-4 rounded-xl site-paper-sheet site-card-hover border hover:border-[#4C7E6D]/50"
               >
                 <p className="text-xs font-mono-nums text-[#52605A] dark:text-[#9EB0A8]">
                   {formatVietnameseDateFull(item.entryDate)}
@@ -714,6 +728,7 @@ export function MemoriesPage() {
             >
               <option value="">Tất cả chế độ</option>
               <option value="private">Riêng tư</option>
+              <option value="friends">Bạn thân</option>
               <option value="public">Công khai</option>
               <option value="draft">Bản nháp</option>
             </select>
@@ -811,7 +826,7 @@ export function MemoriesPage() {
       {/* Electronic Journal Timeline OR Monthly Calendar */}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={`${viewMode}-${loading ? 'loading' : loadError && entries.length === 0 ? 'error' : visibleEntries.length === 0 ? 'empty' : 'list'}-${visibilityFilter}-${moodFilter}-${favoriteOnly ? 'fav' : 'all'}-${tagFilter}`}
+          key={`${viewMode}-${loading ? 'loading' : loadError && entries.length === 0 ? 'error' : viewMode === 'calendar' ? 'calendar' : visibleEntries.length === 0 ? 'empty' : 'list'}-${viewMode === 'calendar' ? 'all' : `${visibilityFilter}-${moodFilter}-${favoriteOnly ? 'fav' : 'all'}-${tagFilter}`}`}
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
@@ -909,7 +924,7 @@ export function MemoriesPage() {
                       key={cell.date}
                       type="button"
                       onClick={() => setSelectedCalendarDate(cell.date!)}
-                      className={`h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col items-center justify-between transition-all ${
+                      className={`h-14 sm:h-16 rounded-xl border p-1.5 flex flex-col items-center justify-between transition-[border-color,background-color,box-shadow] duration-150 ${
                         isSelected
                           ? 'border-[#4C7E6D] dark:border-[#62B89A] bg-[#EAF2EE]/80 dark:bg-[#1D2C27] ring-1 ring-[#4C7E6D]/30'
                           : dayEntries.length > 0
@@ -1026,7 +1041,7 @@ export function MemoriesPage() {
         <div className="site-paper-sheet rounded-2xl border p-8 sm:p-12 text-center">
           <div className="max-w-xs mx-auto aspect-4/3 rounded-2xl overflow-hidden border site-hairline mb-6">
             <StaticEditorialImage
-              src="/src/assets/images/empty_memories_botanical_1796570446116.jpg"
+              src="/src/assets/images/empty_memories_botanical_1796570446116.webp"
               alt="Kỷ niệm đang chờ được lưu giữ"
               className="w-full h-full object-cover"
             />
@@ -1059,7 +1074,7 @@ export function MemoriesPage() {
       ) : (
         <div className="space-y-6">
           <div className="relative pl-5 sm:pl-8 space-y-5 sm:space-y-6 before:content-[''] before:absolute before:left-2 sm:before:left-3 before:top-4 before:bottom-4 before:w-px before:bg-[#DCE4DF] dark:before:bg-[#2B3632]">
-            {visibleEntries.map((entry, idx) => {
+            {paginatedTimelineEntries.map((entry, idx) => {
             const firstMood = entry.moods[0] ? MOOD_MAP[entry.moods[0]] : null;
             const moodText = entry.moods
               .map((m) => (MOOD_MAP[m] ? `${MOOD_MAP[m].emoji} ${MOOD_MAP[m].label}` : m))
@@ -1068,15 +1083,19 @@ export function MemoriesPage() {
             const VisIcon =
               entry.visibility === 'public'
                 ? Globe2
-                : entry.visibility === 'draft'
-                  ? FileEdit
-                  : Lock;
+                : entry.visibility === 'friends'
+                  ? Globe2
+                  : entry.visibility === 'draft'
+                    ? FileEdit
+                    : Lock;
             const visText =
               entry.visibility === 'public'
                 ? 'Công khai'
-                : entry.visibility === 'draft'
-                  ? 'Bản nháp'
-                  : 'Riêng tư';
+                : entry.visibility === 'friends'
+                  ? 'Bạn thân'
+                  : entry.visibility === 'draft'
+                    ? 'Bản nháp'
+                    : 'Riêng tư';
 
             return (
               <motion.article
@@ -1234,6 +1253,17 @@ export function MemoriesPage() {
             );
           })}
           </div>
+          {remainingTimelineCount > 0 && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 20)}
+                className="px-5 py-2.5 min-h-[42px] rounded-xl border site-hairline bg-white/80 dark:bg-[#19201E] text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+              >
+                Xem thêm kỷ niệm ({remainingTimelineCount} bài nữa)
+              </button>
+            </div>
+          )}
           {hiddenShortCount > 0 && (
             <div className="flex justify-center pt-1">
               <button
@@ -1311,9 +1341,11 @@ export function MemoriesPage() {
                     {' · '}
                     {readingEntry.visibility === 'public'
                       ? 'Công khai'
-                      : readingEntry.visibility === 'draft'
-                        ? 'Bản nháp'
-                        : 'Riêng tư'}
+                      : readingEntry.visibility === 'friends'
+                        ? 'Bạn thân'
+                        : readingEntry.visibility === 'draft'
+                          ? 'Bản nháp'
+                          : 'Riêng tư'}
                   </p>
                   <h2 className="mt-1.5 font-serif-display text-2xl sm:text-3xl font-semibold text-[#18221E] dark:text-[#EEF3F0]">
                     {readingEntry.title || 'Trang nhật ký không tiêu đề'}
@@ -1502,34 +1534,56 @@ export function MemoriesPage() {
               </div>
 
               {hasPin && (
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline">
+                <div
+                  role="tablist"
+                  aria-label="Tùy chọn mã PIN"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F6F8F7] dark:bg-[#111615] border site-hairline"
+                >
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={pinMode === 'change'}
                     onClick={() => {
                       setPinMode('change');
                       setPinModalError(null);
                     }}
-                    className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                    className={`relative px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                       pinMode === 'change'
-                        ? 'bg-white dark:bg-[#24302C] text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
-                        : 'text-[#52605A] dark:text-[#9EB0A8]'
+                        ? 'text-[#18221E] dark:text-[#EEF3F0]'
+                        : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                     }`}
                   >
-                    Đổi mã PIN
+                    {pinMode === 'change' && (
+                      <motion.span
+                        layoutId="memories-pin-mode-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">Đổi mã PIN</span>
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={pinMode === 'remove'}
                     onClick={() => {
                       setPinMode('remove');
                       setPinModalError(null);
                     }}
-                    className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                    className={`relative px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                       pinMode === 'remove'
-                        ? 'bg-white dark:bg-[#24302C] text-[#B55654] dark:text-[#E58E87] shadow-xs'
-                        : 'text-[#52605A] dark:text-[#9EB0A8]'
+                        ? 'text-[#B55654] dark:text-[#E58E87]'
+                        : 'text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0]'
                     }`}
                   >
-                    Gỡ mã PIN
+                    {pinMode === 'remove' && (
+                      <motion.span
+                        layoutId="memories-pin-mode-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className="absolute inset-0 rounded-lg bg-white dark:bg-[#24302C] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">Gỡ mã PIN</span>
                   </button>
                 </div>
               )}

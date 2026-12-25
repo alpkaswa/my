@@ -126,7 +126,7 @@ function VoiceAudioPlayer({
       <button
         type="button"
         onClick={toggle}
-        className="w-10 h-10 rounded-xl site-btn-primary flex items-center justify-center shrink-0 transition-all active:scale-95"
+        className="w-10 h-10 rounded-xl site-btn-primary flex items-center justify-center shrink-0"
         aria-label={playing ? 'Tạm dừng nghe lại' : 'Nghe lại bản ghi'}
       >
         {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
@@ -660,7 +660,7 @@ export function VoiceDiaryPage() {
                 <button
                   type="button"
                   onClick={handleStartRecording}
-                  className="px-6 py-3.5 min-h-[48px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2.5 transition-all whitespace-nowrap"
+                  className="px-6 py-3.5 min-h-[48px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2.5 whitespace-nowrap"
                 >
                   <Mic className="w-4 h-4" />
                   <span>Bắt đầu ghi âm</span>
@@ -693,7 +693,7 @@ export function VoiceDiaryPage() {
                   <button
                     type="button"
                     onClick={handleResumeRecording}
-                    className="px-5 py-3 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all whitespace-nowrap"
+                    className="px-5 py-3 min-h-[46px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap"
                   >
                     <Play className="w-4 h-4" />
                     <span>Tiếp tục ghi</span>
@@ -792,7 +792,7 @@ export function VoiceDiaryPage() {
                                   }
                                 : undefined
                             }
-                            className={`px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
+                            className={`px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] ${
                               selected
                                 ? 'text-[#18221E] dark:text-[#EEF3F0] shadow-xs'
                                 : 'bg-[#F6F8F7] dark:bg-[#111615] site-hairline text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28]'

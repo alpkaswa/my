@@ -1,5 +1,22 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/react';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   Home,
   Globe2,
@@ -34,14 +51,23 @@ import {
   CloudSun,
   Sun,
   Moon,
+  Lightbulb,
+  GripVertical,
+  CloudRain,
+  Waves,
 } from 'lucide-react';
 import { useApp, useAudioProgress, type PageId } from '../contexts/AppContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { formatDuration } from '../lib/api';
+import { natureSoundEngine, type NatureSoundMode } from '../lib/natureSound';
+import type { SiteMusicTrack } from '../shared/moods';
 import { PublicMediaImage, UserAvatar } from './AuthMedia';
+import { BrandLogo } from './BrandLogo';
+import { NatureSoundBar } from './NatureSoundBar';
 import { NotificationBell } from './NotificationBell';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RefreshButton } from './RefreshButton';
+import { AppTooltip } from './ui/Tooltip';
 
 const MusicProgressBar = memo(function MusicProgressBar({
   hasTrack,
@@ -110,6 +136,87 @@ const AmbientLiveStatus = memo(function AmbientLiveStatus({
   return <>Nhạc nền sẵn sàng</>;
 });
 
+function SortableTrackItem({
+  track,
+  active,
+  isPlaying,
+  onSelect,
+}: {
+  track: SiteMusicTrack;
+  active: boolean;
+  isPlaying: boolean;
+  onSelect: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: track.id,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      className={`group flex items-center gap-1 rounded-xl ${
+        isDragging
+          ? 'relative z-20 bg-white dark:bg-[#222B28] shadow-md shadow-black/15 ring-1 ring-[#4C7E6D]/35'
+          : ''
+      }`}
+    >
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        aria-label={`Kéo để sắp xếp bài ${track.title}`}
+        className="p-1.5 pl-1 text-[#8B9A93] dark:text-[#73857E] hover:text-[#18221E] dark:hover:text-[#EEF3F0] cursor-grab active:cursor-grabbing touch-none shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[#4C7E6D]"
+      >
+        <GripVertical className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={onSelect}
+        className={`flex-1 min-w-0 py-2 pr-2 pl-1 rounded-xl flex items-center gap-2.5 text-left transition-colors ${
+          active
+            ? 'bg-[#EBF0ED] dark:bg-[#222B28]'
+            : 'hover:bg-[#F6F8F7] dark:hover:bg-[#222B28]/60'
+        }`}
+      >
+        <span className="w-8 h-8 rounded-lg overflow-hidden bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
+          {track.coverMediaId ? (
+            <PublicMediaImage
+              mediaId={track.coverMediaId}
+              alt={track.title}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <Music className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate">
+            {track.title}
+          </p>
+          <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] truncate">
+            {track.artist}
+          </p>
+        </div>
+        <span
+          className={`text-[11px] font-mono-nums shrink-0 ${
+            active && isPlaying
+              ? 'text-[#4C7E6D] dark:text-[#62B89A] font-medium'
+              : 'text-[#52605A] dark:text-[#9EB0A8]'
+          }`}
+        >
+          {active && isPlaying ? 'Đang phát' : formatDuration(track.durationSeconds)}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function TopNavAndMiniPlayer() {
   const {
     user,
@@ -118,6 +225,7 @@ export function TopNavAndMiniPlayer() {
     navigate,
     openAuthModal,
     openAvatarModal,
+    openIdeaModal,
     logout,
     guestTheme,
     toggleTheme,
@@ -128,6 +236,9 @@ export function TopNavAndMiniPlayer() {
     openMessages,
     siteTracks,
     sitePlaylists,
+    hasCustomTrackOrder,
+    reorderSiteTracks,
+    resetSiteTrackOrder,
     currentTrack,
     isPlaying,
     volume,
@@ -155,9 +266,22 @@ export function TopNavAndMiniPlayer() {
     refreshAmbientMusic,
   } = useApp();
 
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  const handleTrackDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (over && active.id !== over.id) {
+      reorderSiteTracks(String(active.id), String(over.id));
+    }
+  };
+
   const isDark = guestTheme === 'dark';
 
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [desktopNotifOpen, setDesktopNotifOpen] = useState(false);
   const [playlistOpen, setPlaylistOpen] = useState(false);
   const [mobilePlayerOpen, setMobilePlayerOpen] = useState(false);
   const [ambientPanelOpen, setAmbientPanelOpen] = useState(false);
@@ -165,30 +289,87 @@ export function TopNavAndMiniPlayer() {
   const [notifCloseKey, setNotifCloseKey] = useState(0);
   const [playerCollapsed, setPlayerCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('gocrieng_player_collapsed') === '1';
+      return localStorage.getItem('gocrieng_player_collapsed_v2') !== '0';
     } catch {
-      return false;
+      return true;
     }
   });
   const [ambientCollapsed, setAmbientCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('gocrieng_ambient_collapsed') === '1';
+      return localStorage.getItem('gocrieng_ambient_collapsed_v2') !== '0';
     } catch {
-      return false;
+      return true;
     }
   });
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('all');
+  const [natureMode, setNatureMode] = useState<NatureSoundMode>('off');
+  const [natureVolume, setNatureVolume] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('gocrieng_nature_sound_vol'));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.45;
+    } catch {
+      return 0.45;
+    }
+  });
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
   );
+
+  const toggleNatureMode = (target: Exclude<NatureSoundMode, 'off'>) => {
+    if (natureMode === target) {
+      natureSoundEngine.stop();
+      setNatureMode('off');
+      return;
+    }
+    natureSoundEngine.start(target, natureVolume);
+    setNatureMode(target);
+  };
+
+  const handleNatureVolumeChange = (vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    setNatureVolume(clamped);
+    natureSoundEngine.setVolume(clamped);
+    try {
+      localStorage.setItem('gocrieng_nature_sound_vol', String(clamped));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      natureSoundEngine.stop();
+    };
+  }, []);
 
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const playlistRef = useRef<HTMLDivElement | null>(null);
   const ambientDockRef = useRef<HTMLDivElement | null>(null);
 
+  const {
+    refs: accountFloatingRefs,
+    floatingStyles: accountFloatingStyles,
+  } = useFloating({
+    open: accountMenuOpen,
+    onOpenChange: setAccountMenuOpen,
+    placement: 'bottom-end',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(8),
+      flip({ padding: 12 }),
+      shift({ padding: 12 }),
+      size({
+        padding: 12,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.setProperty('--floating-max-h', `${Math.max(220, availableHeight)}px`);
+        },
+      }),
+    ],
+  });
+
   useEffect(() => {
     try {
-      localStorage.setItem('gocrieng_player_collapsed', playerCollapsed ? '1' : '0');
+      localStorage.setItem('gocrieng_player_collapsed_v2', playerCollapsed ? '1' : '0');
     } catch {
       // ignore storage quota errors
     }
@@ -196,7 +377,7 @@ export function TopNavAndMiniPlayer() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('gocrieng_ambient_collapsed', ambientCollapsed ? '1' : '0');
+      localStorage.setItem('gocrieng_ambient_collapsed_v2', ambientCollapsed ? '1' : '0');
     } catch {
       // ignore storage quota errors
     }
@@ -298,26 +479,24 @@ export function TopNavAndMiniPlayer() {
       ? siteTracks
       : siteTracks.filter((t) => t.playlistId === selectedPlaylistId);
 
+  const hideDesktopMusicDock = isDesktop && (accountMenuOpen || desktopNotifOpen);
+
   return (
     <>
       {/* Desktop & Tablet Top Navigation (Strict 3-zone contract) */}
       <header className="hidden md:block sticky top-0 z-30 bg-[var(--bg-canvas)]/92 dark:bg-[#111615]/92 backdrop-blur-md border-b site-hairline">
         <div className="max-w-6xl mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
-          {/* Zone 1: Brand Title (+ optional uploaded logo) */}
+          {/* Zone 1: Brand Logo + Title */}
           <button
             type="button"
             onClick={() => navigate('home')}
             className="flex items-center gap-2.5 font-serif-display text-lg lg:text-xl font-semibold tracking-tight text-[#18221E] dark:text-[#EEF3F0] whitespace-nowrap shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-sage-deep)] rounded-md px-1"
           >
-            {branding.logoMediaId && (
-              <span className="w-7 h-7 rounded-lg overflow-hidden shrink-0">
-                <PublicMediaImage
-                  mediaId={branding.logoMediaId}
-                  alt={branding.siteName}
-                  className="w-full h-full object-cover"
-                />
-              </span>
-            )}
+            <BrandLogo
+              logoMediaId={branding.logoMediaId}
+              siteName={branding.siteName}
+              sizeClass="w-7 h-7"
+            />
             <span>{branding.siteName}</span>
           </button>
 
@@ -351,63 +530,105 @@ export function TopNavAndMiniPlayer() {
 
           {/* Zone 3: Single primary action cluster (Theme + Weather + Messages + Notification Bell + Account Menu or Sign In) */}
           <div ref={accountMenuRef} className="relative flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void toggleTheme()}
-              aria-label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
-              title={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
-              className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
-            >
-              {isDark ? (
-                <Sun className="w-[18px] h-[18px] text-[#E6B86A]" />
-              ) : (
-                <Moon className="w-[18px] h-[18px]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAccountMenuOpen(false);
-                setNotifCloseKey((k) => k + 1);
-                navigate('weather');
-              }}
-              aria-label="AI Dự báo thời tiết"
-              title="AI Dự báo thời tiết"
-              className={`w-10 h-10 flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
-                currentPage === 'weather'
-                  ? 'bg-[#EEF4F0] dark:bg-[#1E2A26] border-[#4C7E6D]/50 dark:border-[#62B89A]/50 text-[#4C7E6D] dark:text-[#62B89A]'
-                  : 'bg-white/95 dark:bg-[#19201E] border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
-              }`}
-            >
-              <CloudSun className="w-[18px] h-[18px]" />
-            </button>
-            {user && (
+            <AppTooltip label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}>
+              <button
+                type="button"
+                onClick={() => void toggleTheme()}
+                aria-label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
+              >
+                {isDark ? (
+                  <Sun className="w-[18px] h-[18px] text-[#E6B86A]" />
+                ) : (
+                  <Moon className="w-[18px] h-[18px]" />
+                )}
+              </button>
+            </AppTooltip>
+            <AppTooltip label="AI Dự báo thời tiết">
               <button
                 type="button"
                 onClick={() => {
                   setAccountMenuOpen(false);
                   setNotifCloseKey((k) => k + 1);
-                  openMessages();
+                  navigate('weather');
                 }}
-                aria-label={`Tin nhắn${unreadMessageCount > 0 ? ` (${unreadMessageCount} chưa đọc)` : ''}`}
-                title="Tin nhắn trực tiếp"
-                className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
+                aria-label="AI Dự báo thời tiết"
+                className={`w-10 h-10 flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                  currentPage === 'weather'
+                    ? 'bg-[#EEF4F0] dark:bg-[#1E2A26] border-[#4C7E6D]/50 dark:border-[#62B89A]/50 text-[#4C7E6D] dark:text-[#62B89A]'
+                    : 'bg-white/95 dark:bg-[#19201E] border-[#DCE4DF] dark:border-[#2B3632] text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
+                }`}
               >
-                <MessageSquare className="w-[18px] h-[18px] text-[#52605A] dark:text-[#9EB0A8]" />
-                {unreadMessageCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A] text-white dark:text-[#111615] text-[10px] font-mono-nums font-semibold flex items-center justify-center shadow-xs">
-                    {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
-                  </span>
-                )}
+                <CloudSun className="w-[18px] h-[18px]" />
               </button>
+            </AppTooltip>
+            <AppTooltip label="Cài đặt chữ & đọc">
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setNotifCloseKey((k) => k + 1);
+                  setReadingPanelOpen(true);
+                }}
+                aria-label="Cài đặt chữ & đọc"
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-sm font-serif-display font-semibold text-[#52605A] dark:text-[#9EB0A8] hover:text-[#18221E] dark:hover:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
+              >
+                Aa
+              </button>
+            </AppTooltip>
+            {user && (
+              <AppTooltip label="Tin nhắn trực tiếp">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    setNotifCloseKey((k) => k + 1);
+                    openMessages();
+                  }}
+                  aria-label={`Tin nhắn${unreadMessageCount > 0 ? ` (${unreadMessageCount} chưa đọc)` : ''}`}
+                  className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors shrink-0"
+                >
+                  <MessageSquare className="w-[18px] h-[18px] text-[#52605A] dark:text-[#9EB0A8]" />
+                  {unreadMessageCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A] text-white dark:text-[#111615] text-[10px] font-mono-nums font-semibold flex items-center justify-center shadow-xs">
+                      {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                    </span>
+                  )}
+                </button>
+              </AppTooltip>
             )}
-            {user && <NotificationBell externalCloseKey={notifCloseKey} />}
+            {user && (
+              <NotificationBell
+                externalCloseKey={notifCloseKey}
+                onOpenChange={(isOpen) => {
+                  setDesktopNotifOpen(isOpen);
+                  if (isOpen) {
+                    setAccountMenuOpen(false);
+                    setPlaylistOpen(false);
+                    setAmbientPanelOpen(false);
+                  }
+                }}
+              />
+            )}
             {user ? (
               <>
                 <button
+                  ref={accountFloatingRefs.setReference}
                   type="button"
-                  onClick={() => setAccountMenuOpen((v) => !v)}
-                  className="flex items-center gap-2 lg:gap-2.5 pl-1.5 pr-2.5 lg:pr-3 py-1.5 min-h-[40px] rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors whitespace-nowrap shrink-0"
+                  aria-expanded={accountMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => {
+                    setAccountMenuOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setNotifCloseKey((k) => k + 1);
+                        setPlaylistOpen(false);
+                        setAmbientPanelOpen(false);
+                      }
+                      return next;
+                    });
+                  }}
+                  className="flex items-center gap-2 lg:gap-2.5 pl-1.5 pr-2.5 lg:pr-3 py-1.5 min-h-[40px] rounded-xl bg-white/95 dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors active:scale-[0.97] whitespace-nowrap shrink-0"
                 >
                   <UserAvatar
                     avatarId={user.avatarId}
@@ -424,20 +645,26 @@ export function TopNavAndMiniPlayer() {
 
                 <AnimatePresence>
                   {accountMenuOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6, scale: 0.985 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 4, scale: 0.985 }}
-                      transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute right-0 top-12 w-60 rounded-2xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/8 dark:shadow-black/35 py-1.5 z-40"
+                    <div
+                      ref={accountFloatingRefs.setFloating}
+                      style={accountFloatingStyles}
+                      className="z-40"
                     >
+                      <motion.div
+                        role="menu"
+                        initial={{ opacity: 0, y: 4, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 3, scale: 0.96 }}
+                        transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                        className="origin-top-right w-60 max-h-[var(--floating-max-h,calc(100dvh-5.25rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-[#19201E] border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/8 dark:shadow-black/35 py-1.5"
+                      >
                       <button
                         type="button"
                         onClick={() => {
                           setAccountMenuOpen(false);
                           navigate('profile', { profileUserId: user.id });
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <UserIcon className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
                         <span>Trang cá nhân của tôi</span>
@@ -448,7 +675,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           openMessages();
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center justify-between gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center justify-between gap-2.5 transition-colors"
                       >
                         <span className="flex items-center gap-2.5">
                           <MessageSquare className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
@@ -466,7 +693,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           openAvatarModal();
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <Camera className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
                         <span>Đổi ảnh đại diện</span>
@@ -477,7 +704,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           navigate('voice');
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <Mic className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
                         <span>Nhật ký giọng nói</span>
@@ -488,7 +715,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           navigate('sanctuary3d');
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <Box className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                         <span>Khu Vườn An Yên 3D</span>
@@ -499,7 +726,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           navigate('weather');
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <CloudSun className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
                         <span>AI Dự báo thời tiết</span>
@@ -510,7 +737,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           void toggleTheme();
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center justify-between gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center justify-between gap-2.5 transition-colors"
                       >
                         <span className="flex items-center gap-2.5">
                           {isDark ? (
@@ -530,7 +757,7 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           setReadingPanelOpen(true);
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <span className="w-4 text-center font-serif-display font-semibold text-[#6E7D76] dark:text-[#9EB0A8]">
                           Aa
@@ -541,12 +768,23 @@ export function TopNavAndMiniPlayer() {
                         type="button"
                         onClick={() => {
                           setAccountMenuOpen(false);
+                          openIdeaModal();
+                        }}
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                      >
+                        <Lightbulb className="w-4 h-4 text-[#4C7E6D] dark:text-[#62B89A]" />
+                        <span>Đóng góp ý tưởng</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
                           navigate('account');
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 transition-colors"
                       >
                         <Settings className="w-4 h-4 text-[#6E7D76] dark:text-[#9EB0A8]" />
-                        <span>Tài khoản & sao lưu</span>
+                        <span>Tài khoản &amp; sao lưu</span>
                       </button>
                       <PWAInstallButton
                         variant="menu-item"
@@ -559,7 +797,7 @@ export function TopNavAndMiniPlayer() {
                             setAccountMenuOpen(false);
                             navigate('admin');
                           }}
-                          className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
+                          className="w-full px-4 py-2 text-left text-xs font-medium text-[#4C7E6D] dark:text-[#62B89A] hover:bg-[#F6F8F7] dark:hover:bg-[#222B28] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2 transition-colors"
                         >
                           <ShieldCheck className="w-4 h-4" />
                           <span>Quản trị website (Admin)</span>
@@ -571,12 +809,13 @@ export function TopNavAndMiniPlayer() {
                           setAccountMenuOpen(false);
                           logout();
                         }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2.5 transition-colors"
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-[#B55654] dark:text-[#E58E87] hover:bg-[#FDF5F4] dark:hover:bg-[#332020] flex items-center gap-2.5 border-t border-[#DCE4DF] dark:border-[#2B3632] mt-1 pt-2 transition-colors"
                       >
                         <LogOut className="w-4 h-4" />
                         <span>Đăng xuất</span>
                       </button>
-                    </motion.div>
+                      </motion.div>
+                    </div>
                   )}
                 </AnimatePresence>
               </>
@@ -584,7 +823,7 @@ export function TopNavAndMiniPlayer() {
               <button
                 type="button"
                 onClick={() => openAuthModal()}
-                className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0"
+                className="px-4 py-2 min-h-[40px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Đăng nhập</span>
@@ -601,27 +840,19 @@ export function TopNavAndMiniPlayer() {
           onClick={() => navigate('home')}
           className="min-w-0 flex-1 font-serif-display text-[15px] min-[400px]:text-[17px] font-semibold text-[#18221E] dark:text-[#EEF3F0] flex items-center gap-1.5 min-[400px]:gap-2 text-left"
         >
-          {branding.logoMediaId && (
-            <span
-              className={`w-6 h-6 rounded-md overflow-hidden shrink-0 ${
-                user ? 'hidden min-[400px]:block' : ''
-              }`}
-            >
-              <PublicMediaImage
-                mediaId={branding.logoMediaId}
-                alt={branding.siteName}
-                className="w-full h-full object-cover"
-              />
-            </span>
-          )}
+          <BrandLogo
+            logoMediaId={branding.logoMediaId}
+            siteName={branding.siteName}
+            sizeClass="w-6 h-6"
+          />
           <span className="truncate">{branding.siteName}</span>
         </button>
 
-        <div className="flex items-center gap-0 min-[400px]:gap-0.5 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => void toggleTheme()}
-            className="min-w-[30px] min-[400px]:min-w-[34px] min-h-[44px] flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] active:scale-95 transition-transform"
+            className="min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl text-[#52605A] dark:text-[#9EB0A8] active:scale-95 transition-transform"
             aria-label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
             title={isDark ? 'Chế độ sáng' : 'Chế độ tối'}
           >
@@ -633,30 +864,8 @@ export function TopNavAndMiniPlayer() {
           </button>
           <button
             type="button"
-            onClick={() => navigate('weather')}
-            className={`min-w-[30px] min-[400px]:min-w-[34px] min-h-[44px] flex items-center justify-center rounded-xl active:scale-95 transition-transform ${
-              currentPage === 'weather'
-                ? 'text-[#4C7E6D] dark:text-[#62B89A]'
-                : 'text-[#52605A] dark:text-[#9EB0A8]'
-            }`}
-            aria-label="AI Dự báo thời tiết"
-            title="AI Dự báo thời tiết"
-          >
-            <CloudSun className="w-[17px] h-[17px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('sanctuary3d')}
-            className="min-w-[30px] min-[400px]:min-w-[34px] min-h-[44px] flex items-center justify-center rounded-xl text-[#4C7E6D] dark:text-[#62B89A] active:scale-95 transition-transform"
-            aria-label="Không gian 3D"
-            title="Khu Vườn An Yên 3D"
-          >
-            <Box className="w-[17px] h-[17px]" />
-          </button>
-          <button
-            type="button"
             onClick={() => setReadingPanelOpen(true)}
-            className="min-w-[30px] min-[400px]:min-w-[34px] min-h-[44px] flex items-center justify-center rounded-xl text-[13px] min-[400px]:text-sm font-serif-display font-semibold text-[#52605A] dark:text-[#9EB0A8] active:scale-95 transition-transform"
+            className="min-w-[36px] min-h-[44px] flex items-center justify-center rounded-xl text-sm font-serif-display font-semibold text-[#52605A] dark:text-[#9EB0A8] active:scale-95 transition-transform"
             aria-label="Cài đặt chữ"
           >
             Aa
@@ -691,12 +900,14 @@ export function TopNavAndMiniPlayer() {
               setMobilePlayerOpen((v) => !v);
             }}
             className={`relative min-w-[30px] min-[400px]:min-w-[34px] min-h-[44px] flex items-center justify-center rounded-xl ${
-              isPlaying ? 'text-[#4C7E6D] dark:text-[#62B89A]' : 'text-[#52605A] dark:text-[#9EB0A8]'
+              isPlaying || natureMode !== 'off'
+                ? 'text-[#4C7E6D] dark:text-[#62B89A]'
+                : 'text-[#52605A] dark:text-[#9EB0A8]'
             }`}
             aria-label="Trình phát nhạc"
           >
             <Music className="w-[17px] h-[17px]" />
-            {isPlaying && (
+            {(isPlaying || natureMode !== 'off') && (
               <span className="absolute top-2.5 right-1 w-1.5 h-1.5 rounded-full bg-[#4C7E6D] dark:bg-[#62B89A]" />
             )}
           </button>
@@ -825,11 +1036,14 @@ export function TopNavAndMiniPlayer() {
           <motion.div
             key="music-dock"
             initial={isDesktop ? false : { opacity: 0, y: 12, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
+            animate={hideDesktopMusicDock ? { opacity: 0, y: 10, scale: 0.985 } : { opacity: 1, y: 0, scale: 1 }}
             exit={isDesktop ? undefined : { opacity: 0, y: 10, scale: 0.985 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             ref={playlistRef}
-            className="fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex flex-col md:items-end md:bottom-5 md:right-5 md:left-auto"
+            aria-hidden={hideDesktopMusicDock || undefined}
+            className={`fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] left-3 right-3 z-30 md:z-20 flex flex-col md:items-end md:bottom-5 md:right-5 md:left-auto ${
+              hideDesktopMusicDock ? 'md:pointer-events-none' : ''
+            }`}
           >
             {/* Playlist Popover */}
             <AnimatePresence>
@@ -843,10 +1057,29 @@ export function TopNavAndMiniPlayer() {
                 >
                   <div className="w-full max-h-[min(20rem,calc(100dvh-13rem))] overflow-y-auto overscroll-contain rounded-2xl bg-white/98 dark:bg-[#19201E]/98 backdrop-blur-md border border-[#DCE4DF] dark:border-[#2B3632] shadow-lg shadow-black/10 dark:shadow-black/35 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
-                        Thư viện nhạc chung
-                      </p>
+                      <div>
+                        <p className="font-serif-display text-base font-semibold text-[#18221E] dark:text-[#EEF3F0]">
+                          Thư viện nhạc chung
+                        </p>
+                        {filteredTracks.length > 1 && (
+                          <p className="text-[11px] text-[#6E7D76] dark:text-[#9EB0A8]">
+                            Kéo biểu tượng cạnh bài để xếp thứ tự phát
+                          </p>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2 shrink-0">
+                        {hasCustomTrackOrder && (
+                          <AppTooltip label="Khôi phục thứ tự mặc định" side="top">
+                            <button
+                              type="button"
+                              onClick={resetSiteTrackOrder}
+                              className="p-1.5 rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-colors"
+                              aria-label="Khôi phục thứ tự mặc định"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          </AppTooltip>
+                        )}
                         <RefreshButton
                           compact
                           onRefresh={() => refreshSiteMusic({ throwOnError: true })}
@@ -897,47 +1130,31 @@ export function TopNavAndMiniPlayer() {
                         Quản trị viên chưa thêm bài hát công khai nào.
                       </p>
                     ) : (
-                      <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
-                        {filteredTracks.map((tr) => {
-                          const active = currentTrack?.id === tr.id;
-                          return (
-                            <li key={tr.id}>
-                              <button
-                                type="button"
-                                onClick={() => (active ? togglePlay() : playTrack(tr.id))}
-                                className={`w-full py-2.5 px-2 rounded-xl flex items-center gap-3 text-left transition-colors ${
-                                  active
-                                    ? 'bg-[#EBF0ED] dark:bg-[#222B28]'
-                                    : 'hover:bg-[#F6F8F7] dark:hover:bg-[#222B28]/60'
-                                }`}
-                              >
-                                <span className="w-8 h-8 rounded-lg overflow-hidden bg-[#EBF0ED] dark:bg-[#222B28] shrink-0 flex items-center justify-center">
-                                  {tr.coverMediaId ? (
-                                    <PublicMediaImage
-                                      mediaId={tr.coverMediaId}
-                                      alt={tr.title}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Music className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A]" />
-                                  )}
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate">
-                                    {tr.title}
-                                  </p>
-                                  <p className="text-[11px] text-[#52605A] dark:text-[#9EB0A8] truncate">
-                                    {tr.artist}
-                                  </p>
-                                </div>
-                                <span className={`text-[11px] font-mono-nums ${active && isPlaying ? 'text-[#4C7E6D] dark:text-[#62B89A] font-medium' : 'text-[#52605A] dark:text-[#9EB0A8]'}`}>
-                                  {active && isPlaying ? 'Đang phát' : formatDuration(tr.durationSeconds)}
-                                </span>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                      <DndContext
+                        sensors={dndSensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={handleTrackDragEnd}
+                      >
+                        <SortableContext
+                          items={filteredTracks.map((t) => t.id)}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          <ul className="divide-y divide-[#DCE4DF] dark:divide-[#2B3632]">
+                            {filteredTracks.map((tr) => {
+                              const active = currentTrack?.id === tr.id;
+                              return (
+                                <SortableTrackItem
+                                  key={tr.id}
+                                  track={tr}
+                                  active={active}
+                                  isPlaying={isPlaying}
+                                  onSelect={() => (active ? togglePlay() : playTrack(tr.id))}
+                                />
+                              );
+                            })}
+                          </ul>
+                        </SortableContext>
+                      </DndContext>
                     )}
                   </div>
                 </motion.div>
@@ -945,7 +1162,7 @@ export function TopNavAndMiniPlayer() {
             </AnimatePresence>
 
             {/* Compact Floating Dock */}
-            <AnimatePresence initial={false}>
+            <AnimatePresence mode="wait" initial={false}>
               {playerCollapsed && isDesktop ? (
                 <motion.div
                   key="music-dock-collapsed"
@@ -971,34 +1188,48 @@ export function TopNavAndMiniPlayer() {
                     title="Mở rộng trình phát nhạc"
                   >
                     <p className="text-xs font-medium text-[#18221E] dark:text-[#EEF3F0] truncate flex items-center gap-1.5">
-                      {isPlaying && (
+                      {natureMode === 'rain' ? (
+                        <CloudRain className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                      ) : natureMode === 'ocean' ? (
+                        <Waves className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
+                      ) : isPlaying ? (
                         <Volume2 className="w-3.5 h-3.5 text-[#4C7E6D] dark:text-[#62B89A] shrink-0" />
-                      )}
-                      <span className="truncate">{currentTrack ? currentTrack.title : 'Thư viện nhạc'}</span>
+                      ) : null}
+                      <span className="truncate">
+                        {currentTrack
+                          ? currentTrack.title
+                          : natureMode === 'rain'
+                            ? 'Tiếng mưa rơi'
+                            : natureMode === 'ocean'
+                              ? 'Tiếng sóng biển'
+                              : 'Thư viện nhạc'}
+                      </span>
                     </p>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPlaylistOpen((v) => !v)}
-                    className={`p-1.5 rounded-lg transition-colors shrink-0 ${
-                      playlistOpen
-                        ? 'bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
-                        : 'text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
-                    }`}
-                    aria-label="Danh sách nhạc"
-                    title="Danh sách nhạc"
-                  >
-                    <ListMusic className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPlayerCollapsed(false)}
-                    className="p-1.5 rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] shrink-0 transition-colors"
-                    aria-label="Mở rộng trình phát nhạc"
-                    title="Mở rộng"
-                  >
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  </button>
+                  <AppTooltip label="Danh sách nhạc" side="top">
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistOpen((v) => !v)}
+                      className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                        playlistOpen
+                          ? 'bg-[#EBF0ED] dark:bg-[#222B28] text-[#18221E] dark:text-[#EEF3F0]'
+                          : 'text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]'
+                      }`}
+                      aria-label="Danh sách nhạc"
+                    >
+                      <ListMusic className="w-4 h-4" />
+                    </button>
+                  </AppTooltip>
+                  <AppTooltip label="Mở rộng trình phát nhạc" side="top">
+                    <button
+                      type="button"
+                      onClick={() => setPlayerCollapsed(false)}
+                      className="p-1.5 rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] shrink-0 transition-colors"
+                      aria-label="Mở rộng trình phát nhạc"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                  </AppTooltip>
                 </motion.div>
               ) : (
                 <motion.div
@@ -1051,18 +1282,19 @@ export function TopNavAndMiniPlayer() {
                         <ListMusic className="w-3.5 h-3.5" />
                         <span>Danh sách</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlaylistOpen(false);
-                          setPlayerCollapsed(true);
-                        }}
-                        className="hidden md:flex p-1.5 rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors"
-                        aria-label="Thu gọn trình phát nhạc"
-                        title="Thu gọn"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </button>
+                      <AppTooltip label="Thu gọn trình phát nhạc" side="top">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlaylistOpen(false);
+                            setPlayerCollapsed(true);
+                          }}
+                          className="hidden md:flex p-1.5 rounded-lg text-[#52605A] dark:text-[#9EB0A8] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28] transition-colors"
+                          aria-label="Thu gọn trình phát nhạc"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </AppTooltip>
                       <button
                         type="button"
                         onClick={() => {
@@ -1087,19 +1319,20 @@ export function TopNavAndMiniPlayer() {
                 {/* Bottom Row: Playback Controls + Volume + Reading Settings */}
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <div className="flex items-center gap-0.5 sm:gap-1">
-                    <button
-                      type="button"
-                      onClick={toggleShuffle}
-                      className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
-                        isShuffle
-                          ? 'text-[#4C7E6D] dark:text-[#62B89A]'
-                          : 'text-[#52605A] dark:text-[#9EB0A8]'
-                      }`}
-                      aria-label="Phát ngẫu nhiên"
-                      title="Phát ngẫu nhiên"
-                    >
-                      <Shuffle className="w-3.5 h-3.5" />
-                    </button>
+                    <AppTooltip label="Phát ngẫu nhiên" side="top">
+                      <button
+                        type="button"
+                        onClick={toggleShuffle}
+                        className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
+                          isShuffle
+                            ? 'text-[#4C7E6D] dark:text-[#62B89A]'
+                            : 'text-[#52605A] dark:text-[#9EB0A8]'
+                        }`}
+                        aria-label="Phát ngẫu nhiên"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                      </button>
+                    </AppTooltip>
                     <button
                       type="button"
                       disabled={siteTracks.length === 0}
@@ -1127,29 +1360,33 @@ export function TopNavAndMiniPlayer() {
                     >
                       <SkipForward className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={cycleRepeatMode}
-                      className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
-                        repeatMode !== 'off'
-                          ? 'text-[#4C7E6D] dark:text-[#62B89A]'
-                          : 'text-[#52605A] dark:text-[#9EB0A8]'
-                      }`}
-                      aria-label="Chế độ lặp"
-                      title={
+                    <AppTooltip
+                      label={
                         repeatMode === 'one'
                           ? 'Lặp lại một bài'
                           : repeatMode === 'all'
                             ? 'Lặp toàn bộ danh sách'
                             : 'Không lặp'
                       }
+                      side="top"
                     >
-                      {repeatMode === 'one' ? (
-                        <Repeat1 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Repeat className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={cycleRepeatMode}
+                        className={`p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
+                          repeatMode !== 'off'
+                            ? 'text-[#4C7E6D] dark:text-[#62B89A]'
+                            : 'text-[#52605A] dark:text-[#9EB0A8]'
+                        }`}
+                        aria-label="Chế độ lặp"
+                      >
+                        {repeatMode === 'one' ? (
+                          <Repeat1 className="w-3.5 h-3.5" />
+                        ) : (
+                          <Repeat className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </AppTooltip>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1174,16 +1411,26 @@ export function TopNavAndMiniPlayer() {
                       />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setReadingPanelOpen(true)}
-                      className="hidden md:inline-flex px-2 py-1 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] text-[11px] font-serif-display font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]"
-                      title="Cài đặt chữ"
-                    >
-                      Aa
-                    </button>
+                    <AppTooltip label="Cài đặt chữ & đọc" side="top">
+                      <button
+                        type="button"
+                        onClick={() => setReadingPanelOpen(true)}
+                        className="hidden md:inline-flex px-2 py-1 rounded-lg border border-[#DCE4DF] dark:border-[#2B3632] text-[11px] font-serif-display font-semibold text-[#18221E] dark:text-[#EEF3F0] hover:bg-[#EBF0ED]/70 dark:hover:bg-[#222B28]"
+                        aria-label="Cài đặt chữ & đọc"
+                      >
+                        Aa
+                      </button>
+                    </AppTooltip>
                   </div>
                 </div>
+
+                {/* Gentle Nature Sound Options: Rain & Ocean Waves */}
+                <NatureSoundBar
+                  mode={natureMode}
+                  volume={natureVolume}
+                  onToggleMode={toggleNatureMode}
+                  onVolumeChange={handleNatureVolumeChange}
+                />
               </motion.div>
             )}
             </AnimatePresence>
@@ -1218,7 +1465,7 @@ export function TopNavAndMiniPlayer() {
             exit={isDesktop ? undefined : { opacity: 0, y: 10, scale: 0.985 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             ref={ambientDockRef}
-            className="fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] left-3 right-3 z-30 flex flex-col md:items-start md:bottom-5 md:left-5 md:right-auto"
+            className="fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] left-3 right-3 z-30 md:z-20 flex flex-col md:items-start md:bottom-5 md:left-5 md:right-auto"
           >
             {/* Ambient Track Selection Popover */}
             <AnimatePresence>
@@ -1303,7 +1550,7 @@ export function TopNavAndMiniPlayer() {
             </AnimatePresence>
 
             {/* Desktop Collapsed Strip vs Full Compact Card */}
-            <AnimatePresence initial={false}>
+            <AnimatePresence mode="wait" initial={false}>
               {ambientCollapsed && isDesktop ? (
                 <motion.div
                   key="ambient-dock-collapsed"
@@ -1431,7 +1678,7 @@ export function TopNavAndMiniPlayer() {
                         type="button"
                         disabled={ambientTracks.length === 0 || ambientLoading}
                         onClick={toggleAmbientPlay}
-                        className="px-3 py-1.5 min-h-[34px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-[0.98] disabled:opacity-40 whitespace-nowrap shrink-0"
+                        className="px-3 py-1.5 min-h-[34px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap shrink-0"
                       >
                         {ambientIsPlaying ? (
                           <>

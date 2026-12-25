@@ -21,7 +21,7 @@ export interface ChillPhotoItem {
 const CHILL_PHOTOS: ChillPhotoItem[] = [
   {
     id: 'rainy-window',
-    src: '/src/assets/images/chill_rainy_window_1796899813295.jpg',
+    src: '/src/assets/images/chill_rainy_window_1796899813295.webp',
     title: 'Khung cửa sổ ngày mưa',
     moodLabel: 'Tĩnh lặng',
     setting: 'Trà ấm · Sổ tay linen',
@@ -31,7 +31,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'morning-desk',
-    src: '/src/assets/images/chill_morning_desk_1796899813139.jpg',
+    src: '/src/assets/images/chill_morning_desk_1796899813139.webp',
     title: 'Nắng sớm bên bàn gỗ',
     moodLabel: 'Trong trẻo',
     setting: 'Ánh sáng tự nhiên · Lá khuynh diệp',
@@ -41,7 +41,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'evening-lamp',
-    src: '/src/assets/images/chill_evening_lamp_1796899815636.jpg',
+    src: '/src/assets/images/chill_evening_lamp_1796899815636.webp',
     title: 'Ánh đèn giấy cuối ngày',
     moodLabel: 'Ấm áp',
     setting: 'Đèn giấy · Đĩa than · Góc đọc sách',
@@ -51,7 +51,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'garden-tea',
-    src: '/src/assets/images/chill_garden_tea_1796899815257.jpg',
+    src: '/src/assets/images/chill_garden_tea_1796899815257.webp',
     title: 'Hiên vườn sau cơn mưa',
     moodLabel: 'An yên',
     setting: 'Hiên gỗ · Ấm gốm · Rừng trúc',
@@ -61,7 +61,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'sunset-balcony',
-    src: '/src/assets/images/chill_sunset_balcony_1796899817118.jpg',
+    src: '/src/assets/images/chill_sunset_balcony_1796899817118.webp',
     title: 'Ban công chiều hoàng hôn',
     moodLabel: 'Thư thái',
     setting: 'Nắng mật · Cây xanh · Gió nhẹ',
@@ -71,7 +71,7 @@ const CHILL_PHOTOS: ChillPhotoItem[] = [
   },
   {
     id: 'misty-forest',
-    src: '/src/assets/images/chill_misty_forest_1796899818436.jpg',
+    src: '/src/assets/images/chill_misty_forest_1796899818436.webp',
     title: 'Lối mòn rừng thông sớm',
     moodLabel: 'Khoan thai',
     setting: 'Sương mai · Tia nắng · Rêu xanh',
@@ -215,7 +215,7 @@ export const ChillGallerySection = memo(function ChillGallerySection({
                 <StaticEditorialImage
                   src={photo.src}
                   alt={`${photo.title} — ${photo.setting}`}
-                  loading="lazy"
+                  loading="eager"
                   className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.025]"
                   fallbackTitle={photo.title}
                 />

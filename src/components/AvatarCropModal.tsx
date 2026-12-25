@@ -403,7 +403,7 @@ export function AvatarCropModal() {
                     type="button"
                     disabled={removing}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-5 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98]"
+                    className="px-5 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-sm font-medium inline-flex items-center gap-2"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Chọn ảnh từ thiết bị</span>
@@ -579,7 +579,7 @@ export function AvatarCropModal() {
                       type="button"
                       disabled={saving}
                       onClick={handleSaveCroppedAvatar}
-                      className="px-5 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2 transition-all active:scale-[0.98] disabled:opacity-60"
+                      className="px-5 py-2.5 min-h-[44px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center gap-2 disabled:opacity-60"
                     >
                       <span>{saving ? 'Đang lưu...' : 'Lưu ảnh đại diện'}</span>
                     </button>

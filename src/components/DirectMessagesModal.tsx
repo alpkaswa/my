@@ -696,10 +696,10 @@ export function DirectMessagesModal() {
                               >
                                 {msg.replyToPreview && !msg.isRecalled && (
                                   <div
-                                    className={`mb-1.5 pl-2 border-l-2 text-[11px] line-clamp-2 ${
+                                    className={`mb-1.5 rounded-lg px-2.5 py-1 text-[11px] line-clamp-2 ${
                                       isMine
-                                        ? 'border-white/50 text-white/85'
-                                        : 'border-[#4C7E6D] dark:border-[#62B89A] text-[#52605A] dark:text-[#9EB0A8]'
+                                        ? 'bg-white/14 text-white/90'
+                                        : 'bg-[#EBF0ED]/80 dark:bg-[#19201E] text-[#52605A] dark:text-[#9EB0A8]'
                                     }`}
                                   >
                                     {msg.replyToPreview}
@@ -728,7 +728,7 @@ export function DirectMessagesModal() {
                                   }}
                                   title="Trả lời"
                                   aria-label="Trả lời tin nhắn"
-                                  className="p-1.5 rounded-lg text-[#6E7D76] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 hover:text-[#4C7E6D] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-all shrink-0"
+                                  className="p-1.5 rounded-lg text-[#6E7D76] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 hover:text-[#4C7E6D] hover:bg-[#EBF0ED] dark:hover:bg-[#222B28] transition-[opacity,color,background-color] duration-150 shrink-0"
                                 >
                                   <Reply className="w-3.5 h-3.5" />
                                 </button>
@@ -786,7 +786,7 @@ export function DirectMessagesModal() {
                       <button
                         type="submit"
                         disabled={sending || !draft.trim()}
-                        className="px-4 py-2.5 min-h-[44px] min-w-[44px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
+                        className="px-4 py-2.5 min-h-[44px] min-w-[44px] rounded-xl site-btn-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
                         aria-label="Gửi tin nhắn"
                       >
                         <Send className="w-4 h-4" />

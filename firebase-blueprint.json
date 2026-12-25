@@ -118,7 +118,8 @@
         "tags": { "type": "array" },
         "images": { "type": "array" },
         "voiceRecordingId": { "type": "string", "maxLength": 128 },
-        "visibility": { "type": "string", "enum": ["public", "private", "draft"] },
+        "visibility": { "type": "string", "enum": ["public", "friends", "private", "draft"] },
+        "allowedViewerIds": { "type": "array" },
         "isPrivate": { "type": "boolean" },
         "isFavorite": { "type": "boolean" },
         "isFeatured": { "type": "boolean" },
@@ -168,7 +169,7 @@
         "moods": { "type": "array" },
         "tags": { "type": "array" },
         "images": { "type": "array" },
-        "visibility": { "type": "string", "enum": ["public", "private", "draft"] },
+        "visibility": { "type": "string", "enum": ["public", "friends", "private", "draft"] },
         "isPrivate": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -408,7 +409,7 @@
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "actorAvatarId": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["post_like", "comment_like", "post_bookmark", "comment", "reply", "follow", "system"] },
+        "type": { "type": "string", "enum": ["post_like", "post_reaction", "comment_like", "post_bookmark", "comment", "reply", "follow", "system"] },
         "postId": { "type": "string", "maxLength": 128 },
         "commentId": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -542,6 +543,128 @@
         "lastSeenAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "isOnline", "lastSeenAt"]
+    },
+    "SiteIdea": {
+      "title": "SiteIdea",
+      "description": "User-submitted idea or feedback reviewed by website administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatarId": { "type": "string", "maxLength": 128 },
+        "isAnonymous": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["feature", "ui", "bug", "other"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["new", "reviewing", "accepted", "done"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "authorAvatarId",
+        "isAnonymous",
+        "category",
+        "title",
+        "content",
+        "status",
+        "adminNote",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileShowcase": {
+      "title": "ProfileShowcase",
+      "description": "Publicly visible 24h status note and pinned signature music track for a user profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteText": { "type": "string", "maxLength": 60 },
+        "noteMood": { "type": "string", "maxLength": 32 },
+        "noteUpdatedAt": { "type": "string", "format": "date-time" },
+        "pinnedTrackId": { "type": "string", "maxLength": 128 },
+        "pinnedTrackTitle": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "noteText", "noteMood", "noteUpdatedAt", "pinnedTrackId", "pinnedTrackTitle", "updatedAt"]
+    },
+    "CloseFriendsList": {
+      "title": "CloseFriendsList",
+      "description": "Owner-only list of up to 50 trusted close-friend user UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "friendIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "friendIds", "updatedAt"]
+    },
+    "PostReaction": {
+      "title": "PostReaction",
+      "description": "Per-user expressive emoji reaction on a shared diary post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emoji": { "type": "string", "enum": ["hug", "sparkle", "relate", "clap", "smile"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryId", "emoji", "createdAt", "updatedAt"]
+    },
+    "Moment24h": {
+      "title": "Moment24h",
+      "description": "Ephemeral 24-hour photo moment shared in the community strip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatarId": { "type": "string", "maxLength": 128 },
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caption": { "type": "string", "maxLength": 180 },
+        "mood": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorAvatarId", "mediaId", "caption", "mood", "createdAt", "expiresAt"]
+    },
+    "ProfileQuestion": {
+      "title": "ProfileQuestion",
+      "description": "Anonymous or named Q&A message sent to a member profile inbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderAvatarId": { "type": "string", "maxLength": 128 },
+        "isAnonymous": { "type": "boolean" },
+        "questionText": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "answerText": { "type": "string", "maxLength": 1000 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "answeredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "recipientId",
+        "senderId",
+        "senderName",
+        "senderAvatarId",
+        "isAnonymous",
+        "questionText",
+        "answerText",
+        "isPublic",
+        "createdAt",
+        "answeredAt"
+      ]
     }
   },
   "firestore": {
@@ -552,6 +675,10 @@
     "/users/{userId}/bookmarks/{entryId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
       "description": "Saved community diary entries scoped to the user."
+    },
+    "/users/{userId}/privateSettings/{docId}": {
+      "schema": { "$ref": "#/entities/CloseFriendsList" },
+      "description": "Owner-only close friends list and private social preferences."
     },
     "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
@@ -580,6 +707,10 @@
     "/diaryEntries/{entryId}/likes/{userId}": {
       "schema": { "$ref": "#/entities/DiaryLike" },
       "description": "Post like document synchronized atomically with likesCount."
+    },
+    "/diaryEntries/{entryId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/PostReaction" },
+      "description": "Expressive multi-emoji reaction per user on shared posts."
     },
     "/diaryEntries/{entryId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/DiaryComment" },
@@ -648,6 +779,22 @@
     "/userPresence/{userId}": {
       "schema": { "$ref": "#/entities/UserPresence" },
       "description": "Real-time user online/offline presence heartbeat."
+    },
+    "/siteIdeas/{ideaId}": {
+      "schema": { "$ref": "#/entities/SiteIdea" },
+      "description": "Member-submitted ideas and suggestions readable by author and admins."
+    },
+    "/profileShowcase/{userId}": {
+      "schema": { "$ref": "#/entities/ProfileShowcase" },
+      "description": "Public 24h avatar status note and pinned signature music track."
+    },
+    "/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/Moment24h" },
+      "description": "24-hour community photo moments with caption and mood."
+    },
+    "/profileQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/ProfileQuestion" },
+      "description": "Profile Q&A inbox supporting anonymous and named questions."
     }
   }
 }
